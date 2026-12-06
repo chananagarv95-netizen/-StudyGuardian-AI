@@ -1,6 +1,21 @@
 <div align="center">
 
-<img src="docs/img/hero.svg" alt="StudyGuardian AI: a child app syncs usage to Firebase and the parent app shows a study score, reports and alerts" width="100%">
+<img src="docs/img/hero.svg" alt="StudyGuardian AI: a child phone with app-usage bars and a parent phone with a study-score ring and bell, linked through a Firebase cloud, with a donut chart, growing bars and a pulsing privacy-first shield" width="100%">
+
+<h3>A gentle way for families to balance screen time and study time</h3>
+
+<b>v0.5.0, in development</b> &middot; Flutter &middot; Firebase &middot; Android
+
+</div>
+
+<div align="center">
+
+| 👨‍👩‍👧 For parents (Parent app) | 🎒 For students (Child app) |
+|:--|:--|
+| A dashboard of today's screen time, app usage and study analytics | Runs quietly in the background and syncs app usage about every 15 minutes |
+| An AI Study Coach, daily/weekly/monthly reports with PDF and CSV export | A simple home screen with battery, network, storage and sync status |
+| Alerts for long screen time, study milestones and offline or low-battery devices | Settings are read-only, so nothing needs to be managed on the child's phone |
+| PIN and biometric lock on the parent app | Parents are told if a required permission is revoked |
 
 </div>
 
