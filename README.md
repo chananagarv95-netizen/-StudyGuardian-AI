@@ -96,34 +96,7 @@ Both apps connect to a shared **Firebase backend** for real-time data synchroniz
 
 StudyGuardian AI follows **MVVM + Clean Architecture** principles with clear separation of concerns:
 
-```text
-┌─────────────────────────────────────────────────────┐
-│                   PRESENTATION                       │
-│  ┌─────────┐  ┌──────────┐  ┌─────────────────┐    │
-│  │  Pages  │  │ Widgets  │  │  Riverpod       │    │
-│  │  (UI)   │  │          │  │  Providers      │    │
-│  └────┬────┘  └────┬─────┘  └───────┬─────────┘    │
-│       └─────────────┴───────────────┘                │
-├─────────────────────┬───────────────────────────────┤
-│                   DOMAIN                             │
-│  ┌─────────┐  ┌──────────┐  ┌─────────────────┐    │
-│  │Entities │  │  Repos   │  │   Use Cases     │    │
-│  │ (pure)  │  │(abstract)│  │                 │    │
-│  └─────────┘  └──────────┘  └─────────────────┘    │
-├─────────────────────┬───────────────────────────────┤
-│                    DATA                              │
-│  ┌─────────┐  ┌──────────┐  ┌─────────────────┐    │
-│  │  DTOs   │  │  Repos   │  │  Data Sources   │    │
-│  │(models) │  │  (impl)  │  │ Firebase │ Hive │    │
-│  └─────────┘  └──────────┘  └─────────────────┘    │
-├─────────────────────┬───────────────────────────────┤
-│                  CORE                                │
-│  ┌─────────┐  ┌──────────┐  ┌─────────────────┐    │
-│  │ Theme   │  │  Utils   │  │   Constants     │    │
-│  │         │  │          │  │   Error Types   │    │
-│  └─────────┘  └──────────┘  └─────────────────┘    │
-└─────────────────────────────────────────────────────┘
-```
+<p align="center"><img src="docs/img/architecture.svg" alt="StudyGuardian AI architecture: Presentation (Pages, Widgets, Riverpod providers), Domain (entities, abstract repos, use cases), Data (DTOs, repo implementations, Firebase and Hive data sources) and Core (theme, utils, constants, error types)" width="90%"></p>
 
 For a detailed architecture breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
