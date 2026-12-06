@@ -1,10 +1,15 @@
-# 📚 StudyGuardian AI
+<div align="center">
+
+<img src="docs/img/hero.svg" alt="StudyGuardian AI: a child app syncs usage to Firebase and the parent app shows a study score, reports and alerts" width="100%">
+
+</div>
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.22+-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Dart](https://img.shields.io/badge/Dart-3.4+-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Firebase](https://img.shields.io/badge/Firebase-Firestore%20%7C%20Auth%20%7C%20FCM-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+
+> **Status: v0.5.0, in development.** Parent and child apps, Firebase rules and Cloud Functions are built (113 Dart files); it has not been released to an app store. See [`PROJECT_STATE.md`](PROJECT_STATE.md) for exactly what is done.
 
 > **A privacy-first parental monitoring system** that helps families balance screen time, track study habits, and promote healthy digital wellness — powered by Flutter, Firebase, and on-device AI analytics.
 

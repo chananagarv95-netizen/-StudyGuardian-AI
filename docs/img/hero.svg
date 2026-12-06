@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-label="StudyGuardian AI: a child app syncs usage to Firebase and the parent app shows a study score, reports and alerts">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#062a2b"/><stop offset="1" stop-color="#0b3d5c"/></linearGradient>
+  <linearGradient id="bar" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#14b8a6"/><stop offset="1" stop-color="#5eead4"/></linearGradient>
+  <clipPath id="r"><rect width="1200" height="440" rx="22"/></clipPath>
+  <path id="up" d="M330 250 C 430 250 460 220 560 220"/>
+  <path id="down" d="M640 220 C 740 220 770 250 870 250"/>
+</defs>
+<style>.t{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<g clip-path="url(#r)">
+  <rect width="1200" height="440" fill="url(#bg)"/>
+  <text x="600" y="76" class="t" font-size="54" font-weight="800" fill="#fff" text-anchor="middle">StudyGuardian AI</text>
+  <text x="600" y="112" class="t" font-size="22" fill="#9fe7df" text-anchor="middle">a privacy-first family screen-time and study companion</text>
+
+  <!-- child phone -->
+  <rect x="150" y="150" width="180" height="250" rx="26" fill="#08202e" stroke="#2dd4bf" stroke-width="3"/>
+  <text x="240" y="186" class="t" font-size="16" font-weight="700" fill="#5eead4" text-anchor="middle">CHILD APP</text>
+  <g class="t" font-size="14" fill="#cdeee9">
+    <rect x="170" y="204" width="140" height="26" rx="8" fill="#0e3a4a"/><text x="180" y="222">Maths app   42 min</text>
+    <rect x="170" y="238" width="140" height="26" rx="8" fill="#0e3a4a"/><text x="180" y="256">Notes   25 min</text>
+    <rect x="170" y="272" width="140" height="26" rx="8" fill="#0e3a4a"/><text x="180" y="290">Video   18 min</text>
+  </g>
+  <text x="240" y="332" class="m" font-size="13" fill="#7fd9cf" text-anchor="middle">usage · battery · sync</text>
+  <text x="240" y="352" class="m" font-size="13" fill="#7fd9cf" text-anchor="middle">background service</text>
+
+  <!-- firebase -->
+  <ellipse cx="600" cy="220" rx="62" ry="44" fill="#0e3a4a" stroke="#fbbf24" stroke-width="3"/>
+  <text x="600" y="216" class="t" font-size="17" font-weight="700" fill="#fbbf24" text-anchor="middle">Firebase</text>
+  <text x="600" y="238" class="m" font-size="12" fill="#fde68a" text-anchor="middle">Firestore · Auth · FCM</text>
+  <g stroke="#14b8a6" stroke-width="2.5" fill="none" stroke-dasharray="5 7" opacity=".8"><use href="#up"/><use href="#down"/></g>
+  <circle r="7" fill="#5eead4"><animateMotion dur="4s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.4;1" path="M330 250 C 430 250 460 220 560 220"/></circle>
+  <circle r="7" fill="#fbbf24" opacity="0"><animateMotion dur="4s" repeatCount="indefinite" keyPoints="0;0;1" keyTimes="0;.5;.9" path="M640 220 C 740 220 770 250 870 250"/><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.5;.52;.9;1" dur="4s" repeatCount="indefinite"/></circle>
+
+  <!-- parent phone -->
+  <rect x="870" y="150" width="180" height="250" rx="26" fill="#08202e" stroke="#60a5fa" stroke-width="3"/>
+  <text x="960" y="186" class="t" font-size="16" font-weight="700" fill="#93c5fd" text-anchor="middle">PARENT APP</text>
+  <g>
+    <rect x="896" y="300" width="22" height="0" rx="4" fill="url(#bar)" transform="translate(0 0)"><animate attributeName="height" values="0;40;40;0" keyTimes="0;.4;.9;1" dur="4s" repeatCount="indefinite"/><animate attributeName="y" values="300;260;260;300" keyTimes="0;.4;.9;1" dur="4s" repeatCount="indefinite"/></rect>
+    <rect x="928" y="300" width="22" height="0" rx="4" fill="url(#bar)"><animate attributeName="height" values="0;62;62;0" keyTimes="0;.45;.9;1" dur="4s" repeatCount="indefinite"/><animate attributeName="y" values="300;238;238;300" keyTimes="0;.45;.9;1" dur="4s" repeatCount="indefinite"/></rect>
+    <rect x="960" y="300" width="22" height="0" rx="4" fill="url(#bar)"><animate attributeName="height" values="0;30;30;0" keyTimes="0;.5;.9;1" dur="4s" repeatCount="indefinite"/><animate attributeName="y" values="300;270;270;300" keyTimes="0;.5;.9;1" dur="4s" repeatCount="indefinite"/></rect>
+    <rect x="992" y="300" width="22" height="0" rx="4" fill="url(#bar)"><animate attributeName="height" values="0;50;50;0" keyTimes="0;.55;.9;1" dur="4s" repeatCount="indefinite"/><animate attributeName="y" values="300;250;250;300" keyTimes="0;.55;.9;1" dur="4s" repeatCount="indefinite"/></rect>
+  </g>
+  <text x="960" y="224" class="t" font-size="14" fill="#cdeee9" text-anchor="middle">study score · reports</text>
+  <text x="960" y="326" class="m" font-size="13" fill="#93c5fd" text-anchor="middle">PIN or biometric lock</text>
+  <text x="960" y="352" class="m" font-size="13" fill="#93c5fd" text-anchor="middle">PDF / CSV export</text>
+  <g opacity="0"><circle cx="1038" cy="168" r="14" fill="#f87171"/><text x="1038" y="173" class="t" font-size="14" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;.55;.6;.9;1" dur="4s" repeatCount="indefinite"/></g>
+  <text x="600" y="330" class="t" font-size="18" fill="#cdeee9" text-anchor="middle">Cloud Functions raise distraction and usage alerts</text>
+</g></svg>
