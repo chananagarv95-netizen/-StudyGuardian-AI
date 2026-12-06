@@ -24,13 +24,26 @@
 [![Firebase](https://img.shields.io/badge/Firebase-Firestore%20%7C%20Auth%20%7C%20FCM-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 
+> [!IMPORTANT]
 > **Status: v0.5.0, in development.** Parent and child apps, Firebase rules and Cloud Functions are built (113 Dart files); it has not been released to an app store. See [`PROJECT_STATE.md`](PROJECT_STATE.md) for exactly what is done.
 
+> [!NOTE]
 > **A privacy-first parental monitoring system** that helps families balance screen time, track study habits, and promote healthy digital wellness — powered by Flutter, Firebase, and on-device AI analytics.
+
+> **At a glance**
+>
+> | | |
+> |---|---|
+> | **What it is** | Two Android apps (one for parents, one for the student) that share a Firebase backend (Google's cloud database and login service). |
+> | **Who it is for** | Families who want to balance screen time and study time, openly and with the child's knowledge. |
+> | **What you need** | Flutter 3.22+, a Firebase project, and two Android phones. Full list in [Prerequisites](#-prerequisites). |
 
 ---
 
 ## 📖 Table of Contents
+
+<details open>
+<summary>Jump to a section</summary>
 
 - [Overview](#overview)
 - [Features](#-features)
@@ -47,6 +60,8 @@
 - [Privacy & Ethics](#-privacy--ethics)
 - [Troubleshooting](#-troubleshooting)
 - [License](#-license)
+
+</details>
 
 ---
 
@@ -65,56 +80,15 @@ Both apps connect to a shared **Firebase backend** for real-time data synchroniz
 
 ## ✨ Features
 
-### 📊 Dashboard
-- Real-time overview of child's device activity
-- Today's screen time summary with hourly breakdown
-- Active/inactive device status indicator
-- Battery level and charging status
-- Quick-access cards for all monitoring categories
-
-### 📱 App Usage Monitoring
-- Per-app usage time tracking with daily/weekly/monthly views
-- App categorization (Education, Social Media, Games, Productivity, etc.)
-- Most-used apps ranking with trend indicators
-- Usage comparison charts across time periods
-- Category-wise usage distribution pie charts
-
-### 📖 Study Analytics
-- Daily study time tracking with focus score calculation
-- Study session detection (based on educational app usage patterns)
-- Break detection and productivity rating
-- Weekly study goal progress tracking
-- Study vs. entertainment ratio analysis
-- Historical trend charts with 7-day, 30-day, and 90-day views
-
-### 🔔 Notifications
-- Real-time alerts for excessive screen time
-- Study milestone notifications (e.g., "2-hour study streak!")
-- Device offline/online status changes
-- Low battery warnings from child's device
-- Custom notification preferences and thresholds
-- Notification history with read/unread status
-
-### 📋 Reports
-- Automated daily, weekly, and monthly report generation
-- Comprehensive usage summaries with key insights
-- Exportable report data
-- Trend analysis with actionable recommendations
-- Comparative analysis across reporting periods
-
-### 📱 Device Information
-- Device model, Android version, and platform details
-- Network connectivity type (WiFi, Mobile Data, Offline)
-- Screen on/off state tracking
-- Storage and memory usage overview
-- Last seen timestamp with relative time display
-
-### 🔄 Background Sync
-- Persistent foreground service on child device (with notification)
-- WorkManager-based periodic sync (every 15 minutes)
-- Intelligent retry with exponential backoff on failure
-- Offline data queuing with automatic upload when connectivity returns
-- Battery-optimized sync scheduling
+| Area | What you get |
+|------|--------------|
+| **📊 Dashboard** | • Real-time overview of child's device activity<br>• Today's screen time summary with hourly breakdown<br>• Active/inactive device status indicator<br>• Battery level and charging status<br>• Quick-access cards for all monitoring categories |
+| **📱 App Usage Monitoring** | • Per-app usage time tracking with daily/weekly/monthly views<br>• App categorization (Education, Social Media, Games, Productivity, etc.)<br>• Most-used apps ranking with trend indicators<br>• Usage comparison charts across time periods<br>• Category-wise usage distribution pie charts |
+| **📖 Study Analytics** | • Daily study time tracking with focus score calculation<br>• Study session detection (based on educational app usage patterns)<br>• Break detection and productivity rating<br>• Weekly study goal progress tracking<br>• Study vs. entertainment ratio analysis<br>• Historical trend charts with 7-day, 30-day, and 90-day views |
+| **🔔 Notifications** | • Real-time alerts for excessive screen time<br>• Study milestone notifications (e.g., "2-hour study streak!")<br>• Device offline/online status changes<br>• Low battery warnings from child's device<br>• Custom notification preferences and thresholds<br>• Notification history with read/unread status |
+| **📋 Reports** | • Automated daily, weekly, and monthly report generation<br>• Comprehensive usage summaries with key insights<br>• Exportable report data<br>• Trend analysis with actionable recommendations<br>• Comparative analysis across reporting periods |
+| **📱 Device Information** | • Device model, Android version, and platform details<br>• Network connectivity type (WiFi, Mobile Data, Offline)<br>• Screen on/off state tracking<br>• Storage and memory usage overview<br>• Last seen timestamp with relative time display |
+| **🔄 Background Sync** | • Persistent foreground service on child device (with notification)<br>• WorkManager-based periodic sync (every 15 minutes)<br>• Intelligent retry with exponential backoff on failure<br>• Offline data queuing with automatic upload when connectivity returns<br>• Battery-optimized sync scheduling |
 
 ---
 
@@ -122,7 +96,7 @@ Both apps connect to a shared **Firebase backend** for real-time data synchroniz
 
 StudyGuardian AI follows **MVVM + Clean Architecture** principles with clear separation of concerns:
 
-```
+```text
 ┌─────────────────────────────────────────────────────┐
 │                   PRESENTATION                       │
 │  ┌─────────┐  ┌──────────┐  ┌─────────────────┐    │
@@ -181,7 +155,10 @@ For a detailed architecture breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ## 📁 Project Structure
 
-```
+<details>
+<summary>Folder tree (click to open)</summary>
+
+```text
 study_guardian_ai/
 ├── README.md                          # This file
 ├── docs/
@@ -244,6 +221,8 @@ study_guardian_ai/
 └── pubspec.yaml                       # Root workspace configuration
 ```
 
+</details>
+
 ---
 
 ## 📋 Prerequisites
@@ -264,6 +243,8 @@ Before you begin, ensure you have the following installed:
 
 ### Install Firebase & FlutterFire CLIs
 
+These two command-line tools talk to your Firebase project. Needs Node.js (for `npm`) and Dart.
+
 ```bash
 # Install Firebase CLI
 npm install -g firebase-tools
@@ -275,18 +256,24 @@ firebase login
 dart pub global activate flutterfire_cli
 ```
 
+Check it worked: `firebase --version` and `flutterfire --version` each print a version.
+
 ---
 
 ## 🚀 Installation
 
-### 1. Clone the Repository
+### Step 1 · Clone the Repository
+
+Downloads the code and moves into the folder.
 
 ```bash
 git clone https://github.com/your-username/study_guardian_ai.git
 cd study_guardian_ai
 ```
 
-### 2. Install Dependencies
+### Step 2 · Install Dependencies
+
+Fetches the Dart/Flutter packages for the shared library and both apps.
 
 ```bash
 # Install shared package dependencies
@@ -302,11 +289,13 @@ cd ../child_app
 flutter pub get
 ```
 
-### 3. Configure Firebase
+### Step 3 · Configure Firebase
 
 Follow the detailed [Firebase Setup Guide](#-firebase-setup) below.
 
-### 4. Build APKs
+### Step 4 · Build APKs
+
+Makes installable Android app files (APKs) for both apps.
 
 ```bash
 # Build Parent App (release)
@@ -318,7 +307,9 @@ cd ../child_app
 flutter build apk --release
 ```
 
-### 6. Install on Devices
+### Step 5 · Install on Devices
+
+Installs each app on a connected Android phone.
 
 ```bash
 # Install Parent App on parent's phone
@@ -330,13 +321,16 @@ cd ../child_app
 flutter install
 ```
 
-> **Note:** The child app and parent app should be installed on **separate devices**. The child app requires specific Android permissions that must be granted manually after installation.
+> [!IMPORTANT]
+> The child app and parent app should be installed on **separate devices**. The child app requires specific Android permissions that must be granted manually after installation.
 
 ---
 
 ## 🔥 Firebase Setup
 
 ### Step 1: Create a Firebase Project
+
+The project is the cloud space that holds both apps' data.
 
 1. Go to [Firebase Console](https://console.firebase.google.com)
 2. Click **"Add project"**
@@ -374,6 +368,8 @@ For each app:
 
 ### Step 5: Deploy Security Rules & Indexes
 
+Rules decide who may read or write data; indexes make queries fast.
+
 ```bash
 # From the project root
 firebase deploy --only firestore:rules
@@ -388,6 +384,8 @@ firebase deploy --only firestore:indexes
 
 ### Step 7: Configure FlutterFire
 
+Links each app to your Firebase project.
+
 ```bash
 # In parent_app directory
 cd packages/parent_app
@@ -400,9 +398,16 @@ flutterfire configure --project=study-guardian-ai
 
 This generates `lib/firebase_options.dart` in each app with your real credentials.
 
+Check it worked: each app now has a `lib/firebase_options.dart` file.
+
 ---
 
 ## 📊 Firestore Schema
+
+The database layout (Firestore is Firebase's document database; a "collection" is like a table). Expand to see every field.
+
+<details>
+<summary>All collections and fields (click to open)</summary>
 
 ### `users` Collection
 
@@ -531,6 +536,8 @@ This generates `lib/firebase_options.dart` in each app with your real credential
 | `isRead` | `boolean` | Read/unread status |
 | `createdAt` | `timestamp` | Creation timestamp |
 
+</details>
+
 ---
 
 ## 🔐 Android Permissions
@@ -557,13 +564,16 @@ This generates `lib/firebase_options.dart` in each app with your real credential
 | `ACCESS_NETWORK_STATE` | Detect connectivity for real-time updates | Normal (auto-granted) |
 | `POST_NOTIFICATIONS` | Show alert notifications from child device | Runtime (Android 13+) |
 
-> **Note:** The `PACKAGE_USAGE_STATS` permission requires the user to manually enable it in **Settings → Apps → Special access → Usage access**. The child app provides an in-app guide to walk users through this process.
+> [!IMPORTANT]
+> The `PACKAGE_USAGE_STATS` permission requires the user to manually enable it in **Settings → Apps → Special access → Usage access**. The child app provides an in-app guide to walk users through this process.
 
 ---
 
 ## 🧪 Testing
 
 ### Run Unit Tests
+
+Checks each package's logic in isolation.
 
 ```bash
 # Shared package tests
@@ -592,6 +602,8 @@ flutter test integration_test/
 ```
 
 ### Run Tests with Coverage
+
+Runs the tests, builds an HTML report of which code they exercised and opens it.
 
 ```bash
 flutter test --coverage
@@ -646,6 +658,9 @@ flutter build appbundle --release
 
 ### Sideloading APKs
 
+> [!WARNING]
+> Sideloading means installing an app outside the Play Store. It needs "Install unknown apps" turned on, which you should turn off again afterwards.
+
 1. **Enable "Install from Unknown Sources"** on the target Android device:
    - Go to **Settings → Security → Unknown Sources** (or **Settings → Apps → Special access → Install unknown apps**)
    - Enable for your file manager or browser
@@ -665,7 +680,9 @@ For production releases, create a keystore and configure signing:
 
 ```bash
 # Generate a keystore
-keytool -genkey -v -keystore study-guardian.jks -keyalg RSA -keysize 2048 -validity 10000 -alias study-guardian
+keytool -genkey -v -keystore study-guardian.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -alias study-guardian
 ```
 
 Add the signing configuration to `android/app/build.gradle.kts`:
@@ -676,7 +693,9 @@ android {
         create("release") {
             keyAlias = System.getenv("KEY_ALIAS") ?: "study-guardian"
             keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "study-guardian.jks")
+            storeFile = file(
+                System.getenv("KEYSTORE_PATH") ?: "study-guardian.jks"
+            )
             storePassword = System.getenv("STORE_PASSWORD") ?: ""
         }
     }
@@ -709,13 +728,18 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 
 ### Ethical Use Guidelines
 
-- ✅ **DO** use to encourage healthy screen time habits
-- ✅ **DO** use to celebrate study achievements together
-- ✅ **DO** discuss monitoring openly with your children
-- ✅ **DO** use insights to have constructive conversations
-- ❌ **DON'T** use as a covert surveillance tool
-- ❌ **DON'T** use to punish based on usage data
-- ❌ **DON'T** collect data without the child's knowledge
+> [!TIP]
+> **Do**
+> - ✅ **DO** use to encourage healthy screen time habits
+> - ✅ **DO** use to celebrate study achievements together
+> - ✅ **DO** discuss monitoring openly with your children
+> - ✅ **DO** use insights to have constructive conversations
+
+> [!CAUTION]
+> **Don't**
+> - ❌ **DON'T** use as a covert surveillance tool
+> - ❌ **DON'T** use to punish based on usage data
+> - ❌ **DON'T** collect data without the child's knowledge
 
 ### Compliance
 
@@ -729,7 +753,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 
 ### Common Issues
 
-#### Child app stops collecting data in the background
+Click a problem to see its cause and fix.
+
+<details>
+<summary><b>Child app stops collecting data in the background</b></summary>
 
 **Cause:** Android battery optimization is killing the foreground service.
 
@@ -741,7 +768,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
    - Huawei: **Settings → Battery → Launch → StudyGuardian → Manage manually → Enable all**
    - Samsung: **Settings → Battery → Background usage limits → Never sleeping apps → Add StudyGuardian**
 
-#### Usage data is not showing on the parent dashboard
+</details>
+
+<details>
+<summary><b>Usage data is not showing on the parent dashboard</b></summary>
 
 **Cause:** UsageStats permission not granted on the child device.
 
@@ -750,7 +780,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 2. Find **StudyGuardian Child** and enable it
 3. Restart the child app
 
-#### Firebase connection errors
+</details>
+
+<details>
+<summary><b>Firebase connection errors</b></summary>
 
 **Cause:** Incorrect `google-services.json` or missing Firebase configuration.
 
@@ -760,7 +793,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 3. Ensure Firebase project has Firestore and Auth enabled
 4. Check that security rules are deployed: `firebase deploy --only firestore:rules`
 
-#### Build fails with "Execution failed for task ':app:processDebugGoogleServices'"
+</details>
+
+<details>
+<summary><b>Build fails with "Execution failed for task ':app:processDebugGoogleServices'"</b></summary>
 
 **Cause:** Missing or malformed `google-services.json`.
 
@@ -769,7 +805,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 2. Place it in the correct `android/app/` directory
 3. Run `flutter clean && flutter pub get`
 
-#### Notifications not received on parent device
+</details>
+
+<details>
+<summary><b>Notifications not received on parent device</b></summary>
 
 **Cause:** FCM token not registered or notification permissions not granted.
 
@@ -779,7 +818,10 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 3. Verify FCM is enabled in the Firebase Console
 4. Check Firestore for the notification document — if it exists, the issue is on the receiving end
 
-#### Gradle build errors after updating Flutter
+</details>
+
+<details>
+<summary><b>Gradle build errors after updating Flutter</b></summary>
 
 **Cause:** Gradle/AGP version incompatibility.
 
@@ -793,9 +835,14 @@ flutter pub get
 flutter build apk
 ```
 
+</details>
+
 ---
 
 ## 📄 License
+
+<details>
+<summary>MIT License (click to open)</summary>
 
 ```
 MIT License
@@ -820,3 +867,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+</details>
