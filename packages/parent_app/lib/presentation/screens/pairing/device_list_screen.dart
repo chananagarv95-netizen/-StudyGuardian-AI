@@ -13,7 +13,7 @@ class DeviceListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final devicesAsync = ref.watch(devicesProvider);
-    final selectedId = ref.watch(selectedDeviceIdProvider);
+    final selectedId = ref.watch(activeDeviceProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Paired Devices'), centerTitle: true),
@@ -30,7 +30,7 @@ class DeviceListScreen extends ConsumerWidget {
             return const EmptyState(
               icon: Icons.devices,
               title: 'No Devices Paired',
-              subtitle: 'Tap + to pair a child device',
+              subtitle: 'Tap Add Device to pair a child device',
             );
           }
           return ListView.builder(
@@ -40,10 +40,8 @@ class DeviceListScreen extends ConsumerWidget {
               final device = devices[index];
               final isSelected = device.id == selectedId;
               return GlassCard(
-                onTap: () {
-                  ref.read(selectedDeviceIdProvider.notifier).state = device.id;
-                  context.pop();
-                },
+                onTap: () =>
+                    ref.read(selectedDeviceIdProvider.notifier).state = device.id,
                 gradientColors: isSelected
                     ? [const Color(0xFF6366F1).withValues(alpha: 0.2), const Color(0xFF8B5CF6).withValues(alpha: 0.1)]
                     : null,
@@ -74,6 +72,11 @@ class DeviceListScreen extends ConsumerWidget {
                       children: [
                         StatusIndicator(isOnline: device.isOnline),
                         const SizedBox(height: 8),
+                        IconButton(
+                          tooltip: 'Device details',
+                          icon: const Icon(Icons.info_outline, size: 20),
+                          onPressed: () => context.push('/device-info/${device.id}'),
+                        ),
                         if (isSelected)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

@@ -27,25 +27,40 @@ class AuthRepositoryImpl implements AuthRepository {
       final user = credential.user;
       if (user == null) throw Exception('Google sign-in returned null user');
 
-      // Check if user exists in Firestore, create if not
-      var userModel = await _firestoreService.getUser(user.uid);
-      if (userModel == null) {
-        userModel = UserModel(
-          id: user.uid,
-          email: user.email ?? '',
-          displayName: user.displayName ?? 'Child',
-          photoUrl: user.photoURL,
-          role: 'child',
-          createdAt: DateTime.now(),
-          fcmTokens: [],
-        );
-        await _firestoreService.createUser(userModel);
-      }
-      return userModel;
+      return await _ensureChildProfile(user, displayName: 'Child');
     } catch (e, st) {
       AppLogger.e('AuthRepo', 'Google sign-in failed', e, st);
       rethrow;
     }
+  }
+
+  @override
+  Future<UserModel> signInAnonymously() async {
+    try {
+      final credential = await FirebaseAuth.instance.signInAnonymously();
+      final user = credential.user!;
+      return await _ensureChildProfile(user, displayName: 'Child device');
+    } catch (e, st) {
+      AppLogger.e('AuthRepo', 'Anonymous sign-in failed', e, st);
+      rethrow;
+    }
+  }
+
+  Future<UserModel> _ensureChildProfile(User user,
+      {required String displayName}) async {
+    final existing = await _firestoreService.getUser(user.uid);
+    if (existing != null) return existing;
+    final model = UserModel(
+      id: user.uid,
+      email: user.email ?? '',
+      displayName: user.displayName ?? displayName,
+      photoUrl: user.photoURL,
+      role: 'child',
+      createdAt: DateTime.now(),
+      fcmTokens: const [],
+    );
+    await _firestoreService.createUser(model);
+    return model;
   }
 
   @override

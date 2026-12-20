@@ -90,7 +90,7 @@ class _AnimatedStatCardState extends State<AnimatedStatCard>
                       size: 22,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Text(
                     widget.value,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(

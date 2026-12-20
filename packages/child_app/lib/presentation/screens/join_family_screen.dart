@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+import 'scan_qr_screen.dart';
 import '../../core/di/providers.dart';
 import 'package:shared/utils/logger.dart';
 
@@ -21,39 +21,55 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
     super.dispose();
   }
 
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const ScanQRScreen()),
+    );
+    if (code == null || !mounted) return;
+    _codeController.text = code.trim().toUpperCase();
+    await _joinFamily();
+  }
+
   Future<void> _joinFamily() async {
-    final code = _codeController.text.trim();
-    if (code.isEmpty) return;
+    final code = _codeController.text.trim().toUpperCase();
+    if (code.length != 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The family code has 6 characters')),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
     try {
       final user = ref.read(authStateProvider).valueOrNull;
-      if (user == null) throw Exception('Not logged in');
+      if (user == null) throw Exception('Not signed in');
 
-      final firestoreService = ref.read(firestoreServiceProvider);
-      // Logic to look up family by code and add this child's ID to childIds
-      // For now, this is a simplified flow. The full flow requires a proper join code mechanism.
-      final family = await firestoreService.getFamily(code);
-      if (family != null) {
-        await firestoreService.addChildToFamily(code, user.uid);
-        
-        // Setup device
-        final deviceRepo = ref.read(deviceRepositoryProvider);
-        await deviceRepo.registerDevice(user.uid, code);
-
-        if (mounted) context.go('/permissions');
-      } else {
+      final familyId = await ref
+          .read(firestoreServiceProvider)
+          .joinFamilyByCode(code, user.uid);
+      if (familyId == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Invalid family code')),
+            const SnackBar(content: Text('No family uses that code. Check it on the parent app.')),
           );
         }
+        return;
       }
+
+      final device =
+          await ref.read(deviceRepositoryProvider).registerDevice(user.uid, familyId);
+
+      // Persist the pairing; this was never saved before, so nothing synced.
+      final hive = ref.read(hiveServiceProvider);
+      await hive.saveSettings(kFamilyIdKey, familyId);
+      await hive.saveSettings(kDeviceIdKey, device.id);
+      // The router moves on to permissions / home when this changes.
+      ref.read(pairedDeviceIdProvider.notifier).state = device.id;
     } catch (e, st) {
       AppLogger.e('JoinFamily', 'Failed to join family', e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error joining family')),
+          const SnackBar(content: Text('Could not join the family. Check your connection and try again.')),
         );
       }
     } finally {
@@ -65,12 +81,12 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Join Family')),
-      body: Padding(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const SizedBox(height: 24),
             const Icon(Icons.family_restroom, size: 64, color: Color(0xFF6366F1)),
             const SizedBox(height: 24),
             const Text(
@@ -87,6 +103,8 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
                 prefixIcon: Icon(Icons.qr_code),
               ),
               textCapitalization: TextCapitalization.characters,
+              maxLength: 6,
+              onSubmitted: (_) => _joinFamily(),
             ),
             const SizedBox(height: 24),
             if (_isLoading)
@@ -101,6 +119,17 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
                 ),
                 child: const Text('Join Family'),
               ),
+            if (!_isLoading) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _scan,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan QR code'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -11,22 +11,12 @@ import '../../presentation/screens/settings_screen.dart';
 /// Placeholder screens — these will be replaced by full implementations
 /// in a future feature build. They exist now so the router compiles.
 
-class _SplashScreen extends ConsumerWidget {
+/// Shown while auth / permission state loads; the router redirects away.
+class _SplashScreen extends StatelessWidget {
   const _SplashScreen();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Navigate based on auth state after a brief delay
-    ref.listen(authStateProvider, (_, next) {
-      next.whenData((user) {
-        if (user != null) {
-          context.go('/home');
-        } else {
-          context.go('/login');
-        }
-      });
-    });
-
+  Widget build(BuildContext context) {
     return const Scaffold(
       body: Center(
         child: Column(
@@ -52,27 +42,37 @@ class _SplashScreen extends ConsumerWidget {
 }
 
 /// GoRouter provider with auth-aware redirect logic for the child app.
+/// Setup order: sign in → join a family → grant usage access → home.
+///
+/// One router for the app's lifetime; auth, pairing and permission changes
+/// re-run [GoRouter.redirect] through [GoRouter.refreshListenable].
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authStateProvider);
+  final refresh = ValueNotifier<int>(0);
+  void bump(_, __) => refresh.value++;
+  ref.listen(authStateProvider, bump);
+  ref.listen(pairedDeviceIdProvider, bump);
+  ref.listen(usagePermissionProvider, bump);
+  ref.onDispose(refresh.dispose);
 
   return GoRouter(
     initialLocation: '/splash',
+    refreshListenable: refresh,
     redirect: (context, state) {
-      final isLoggedIn = authState.valueOrNull != null;
-      final isSplash = state.matchedLocation == '/splash';
-      final isAuthRoute = state.matchedLocation == '/login' ||
-          state.matchedLocation == '/join-family';
+      final loc = state.matchedLocation;
+      String? goTo(String target) => loc == target ? null : target;
 
-      // Allow splash to render first
-      if (isSplash) return null;
+      final auth = ref.read(authStateProvider);
+      if (!auth.hasValue) return goTo('/splash');
+      if (auth.value == null) return goTo('/login');
 
-      // Redirect unauthenticated users to login
-      if (!isLoggedIn && !isAuthRoute) return '/login';
+      if (ref.read(pairedDeviceIdProvider) == null) return goTo('/join-family');
 
-      // Redirect authenticated users away from auth screens
-      if (isLoggedIn && isAuthRoute) return '/home';
+      final permission = ref.read(usagePermissionProvider);
+      if (!permission.hasValue) return goTo('/splash');
+      if (permission.value == false) return goTo('/permissions');
 
-      return null;
+      const setupRoutes = {'/splash', '/login', '/join-family', '/permissions'};
+      return setupRoutes.contains(loc) ? '/home' : null;
     },
     routes: [
       GoRoute(

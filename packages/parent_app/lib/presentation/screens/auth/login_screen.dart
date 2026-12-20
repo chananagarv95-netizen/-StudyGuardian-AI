@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -36,32 +37,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
-
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
     try {
-      final authService = ref.read(authServiceProvider);
-      final firestoreService = ref.read(firestoreServiceProvider);
-      final credential = await authService.signInWithEmail(
-        _emailController.text.trim(),
-        _passwordController.text,
-      );
-      final user = credential.user;
-      if (user != null && mounted) {
-        // Ensure user doc exists
-        final userDoc = await firestoreService.getUser(user.uid);
-        if (userDoc == null) {
-          await firestoreService.createUser(UserModel(
-            id: user.uid,
-            email: user.email ?? '',
-            displayName: user.displayName ?? 'Parent',
-            role: 'parent',
-            createdAt: DateTime.now(),
-            fcmTokens: [],
-          ));
-        }
-        if (mounted) context.go('/dashboard');
-      }
+      final credential =
+          await ref.read(authServiceProvider).signInWithEmail(email, password);
+      await _ensureProfile(credential.user);
+      // The router redirects to the dashboard on the auth change.
     } catch (e) {
-      setState(() => _errorMessage = _parseError(e));
+      if (mounted) setState(() => _errorMessage = _parseError(e));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -72,41 +56,75 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _isGoogleLoading = true;
       _errorMessage = null;
     });
-
     try {
-      final authService = ref.read(authServiceProvider);
-      final firestoreService = ref.read(firestoreServiceProvider);
-      final credential = await authService.signInWithGoogle();
-      final user = credential?.user;
-      if (user != null && mounted) {
-        final userDoc = await firestoreService.getUser(user.uid);
-        if (userDoc == null) {
-          await firestoreService.createUser(UserModel(
-            id: user.uid,
-            email: user.email ?? '',
-            displayName: user.displayName ?? 'Parent',
-            photoUrl: user.photoURL,
-            role: 'parent',
-            createdAt: DateTime.now(),
-            fcmTokens: [],
-          ));
-        }
-        if (mounted) context.go('/dashboard');
-      }
+      final credential = await ref.read(authServiceProvider).signInWithGoogle();
+      await _ensureProfile(credential?.user);
     } catch (e) {
-      setState(() => _errorMessage = _parseError(e));
+      if (mounted) setState(() => _errorMessage = _parseError(e));
     } finally {
       if (mounted) setState(() => _isGoogleLoading = false);
     }
   }
 
+  /// Creates the parent profile document if it does not exist yet. Not gated
+  /// on `mounted`: the router may already have left this screen.
+  Future<void> _ensureProfile(User? user) async {
+    if (user == null) return;
+    final firestoreService = ref.read(firestoreServiceProvider);
+    if (await firestoreService.getUser(user.uid) != null) return;
+    await firestoreService.createUser(UserModel(
+      id: user.uid,
+      email: user.email ?? '',
+      displayName: user.displayName ?? 'Parent',
+      photoUrl: user.photoURL,
+      role: 'parent',
+      createdAt: DateTime.now(),
+      fcmTokens: [],
+    ));
+  }
+
+  Future<void> _forgotPassword() async {
+    final email = _emailController.text.trim();
+    if (Validators.isValidEmail(email) != null) {
+      setState(() => _errorMessage = 'Enter your email above, then tap "Forgot password?"');
+      return;
+    }
+    try {
+      await ref.read(authServiceProvider).resetPassword(email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('If an account exists for $email, a reset link has been sent.')),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _errorMessage = _parseError(e));
+    }
+  }
+
   String _parseError(Object e) {
-    final msg = e.toString().toLowerCase();
-    if (msg.contains('user-not-found')) return 'No account found with this email';
-    if (msg.contains('wrong-password')) return 'Incorrect password';
-    if (msg.contains('invalid-email')) return 'Invalid email address';
-    if (msg.contains('too-many-requests')) return 'Too many attempts. Try later';
-    if (msg.contains('network')) return 'Network error. Check your connection';
+    if (e is FirebaseAuthException) {
+      switch (e.code) {
+        // Newer Firebase projects return invalid-credential for both wrong
+        // email and wrong password (email-enumeration protection).
+        case 'invalid-credential':
+        case 'wrong-password':
+        case 'user-not-found':
+          return 'Incorrect email or password';
+        case 'invalid-email':
+          return 'Invalid email address';
+        case 'user-disabled':
+          return 'This account has been disabled';
+        case 'too-many-requests':
+          return 'Too many attempts. Try later';
+        case 'network-request-failed':
+          return 'Network error. Check your connection';
+        case 'operation-not-allowed':
+          return 'This sign-in method is not enabled for the Firebase project';
+      }
+      return 'Sign-in failed [${e.code}]';
+    }
+    if (e.toString().toLowerCase().contains('network')) {
+      return 'Network error. Check your connection';
+    }
     return 'Sign-in failed. Please try again';
   }
 
@@ -247,8 +265,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 controller: _passwordController,
                                 obscureText: _obscurePassword,
                                 style: const TextStyle(color: Colors.white),
-                                validator: (v) =>
-                                    Validators.isValidPassword(v ?? ''),
+                                validator: (v) => (v == null || v.isEmpty)
+                                    ? 'Password is required'
+                                    : null,
                                 decoration: _inputDecoration(
                                   label: 'Password',
                                   icon: Icons.lock_outlined,
@@ -264,7 +283,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 24),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: _isLoading ? null : _forgotPassword,
+                                  child: const Text('Forgot password?',
+                                      style: TextStyle(color: Colors.white70)),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
 
                               // Login button
                               SizedBox(

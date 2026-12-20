@@ -43,8 +43,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sign with release keystore for production
-            // signingConfig = signingConfigs.getByName("release")
+            // No release keystore is configured yet, so release APKs are signed
+            // with the debug key to stay installable. Before publishing to
+            // Play, create a release keystore and point a "release"
+            // signingConfig at it here.
+            signingConfig = signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false

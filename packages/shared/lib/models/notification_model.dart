@@ -10,7 +10,9 @@ enum NotificationType {
   studyGoalAchieved,
   dailyReportReady,
   tabletRestarted,
-  appRemoved;
+  appRemoved,
+  distractionAlert,
+  permissionRevoked;
 
   /// Human-readable display name for this notification type.
   String get displayName {
@@ -33,6 +35,10 @@ enum NotificationType {
         return 'Tablet Restarted';
       case NotificationType.appRemoved:
         return 'App Removed';
+      case NotificationType.distractionAlert:
+        return 'High Distraction';
+      case NotificationType.permissionRevoked:
+        return 'Permission Revoked';
     }
   }
 

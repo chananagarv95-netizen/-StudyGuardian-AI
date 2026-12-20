@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:shared/models/app_usage_model.dart';
 import 'package:shared/models/app_category.dart';
 import 'package:shared/models/daily_usage_model.dart';
@@ -22,7 +23,7 @@ class UsageRepositoryImpl implements UsageRepository {
         _firestoreService = firestoreService;
 
   @override
-  Future<DailyUsageModel> collectDailyUsage(
+  Future<({DailyUsageModel usage, int appSwitchCount})> collectDailyUsage(
       String deviceId, String date) async {
     try {
       // Parse date to get start/end epoch
@@ -31,13 +32,13 @@ class UsageRepositoryImpl implements UsageRepository {
       final endOfDay = startOfDay.add(const Duration(days: 1));
 
       // Query native UsageStatsManager
-      final rawUsage = await _platformService.getUsageStats(
+      final snapshot = await _platformService.getUsageStats(
         startOfDay.millisecondsSinceEpoch,
         endOfDay.millisecondsSinceEpoch,
       );
 
       // Transform raw usage into AppUsageModel list
-      final apps = rawUsage.map((entry) {
+      final apps = snapshot.apps.map((entry) {
         final packageName = entry['packageName'] as String? ?? '';
         return AppUsageModel(
           packageName: packageName,
@@ -59,7 +60,7 @@ class UsageRepositoryImpl implements UsageRepository {
         deviceId: deviceId,
         date: date,
         totalScreenTime: totalScreenTime,
-        unlockCount: 0, // Will be populated from device status
+        unlockCount: snapshot.unlockCount,
         screenOnTime: totalScreenTime,
         screenOffTime: 0,
         apps: apps,
@@ -67,7 +68,7 @@ class UsageRepositoryImpl implements UsageRepository {
 
       AppLogger.i('UsageRepo', 'Collected ${apps.length} apps, '
           '${totalScreenTime}m total screen time for $date');
-      return usage;
+      return (usage: usage, appSwitchCount: snapshot.appSwitchCount);
     } catch (e, st) {
       AppLogger.e('UsageRepo', 'Failed to collect daily usage', e, st);
       rethrow;
@@ -75,11 +76,11 @@ class UsageRepositoryImpl implements UsageRepository {
   }
 
   @override
-  Future<StudyAnalyticsModel> computeStudyAnalytics(
-      String deviceId, String date) async {
+  StudyAnalyticsModel computeStudyAnalytics(DailyUsageModel usage,
+      {required int appSwitchCount}) {
     try {
-      // First collect usage if not already available
-      final usage = await collectDailyUsage(deviceId, date);
+      final deviceId = usage.deviceId;
+      final date = usage.date;
 
       // Compute per-category time from apps
       int educationTime = 0;
@@ -119,8 +120,12 @@ class UsageRepositoryImpl implements UsageRepository {
         usage.totalScreenTime,
       );
 
+      // The calculator penalises min(switches * 2, 50) and is tuned for a
+      // per-hour rate; a raw daily count (often hundreds) would always cap.
+      final switchesPerHour =
+          (appSwitchCount / max(usage.totalScreenTime / 60, 1)).round();
       final focusScore = StudyScoreCalculator.calculateFocusScore(
-        usage.apps.length, // app switch count approximation
+        switchesPerHour,
         socialMediaTime,
         usage.totalScreenTime,
       );

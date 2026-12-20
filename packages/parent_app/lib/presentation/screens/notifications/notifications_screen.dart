@@ -97,6 +97,8 @@ class NotificationsScreen extends ConsumerWidget {
       case NotificationType.dailyReportReady: return Icons.assessment;
       case NotificationType.tabletRestarted: return Icons.restart_alt;
       case NotificationType.appRemoved: return Icons.delete;
+      case NotificationType.distractionAlert: return Icons.warning_amber_rounded;
+      case NotificationType.permissionRevoked: return Icons.gpp_maybe;
     }
   }
 
@@ -111,6 +113,8 @@ class NotificationsScreen extends ConsumerWidget {
       case NotificationType.dailyReportReady: return const Color(0xFF14B8A6);
       case NotificationType.tabletRestarted: return const Color(0xFFF59E0B);
       case NotificationType.appRemoved: return const Color(0xFFEF4444);
+      case NotificationType.distractionAlert: return const Color(0xFFF59E0B);
+      case NotificationType.permissionRevoked: return const Color(0xFFEF4444);
     }
   }
 }

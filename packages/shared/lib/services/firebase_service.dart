@@ -4,6 +4,8 @@
 /// exactly once across the application lifecycle.
 library;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../utils/logger.dart';
@@ -22,6 +24,15 @@ class FirebaseService {
   factory FirebaseService() => instance;
 
   FirebaseService._internal();
+
+  /// Connect to the local Firebase emulators instead of the live project.
+  static const bool useEmulator =
+      bool.fromEnvironment('USE_FIREBASE_EMULATOR');
+
+  /// Emulator host as seen from the device (10.0.2.2 = the dev machine from
+  /// an Android emulator).
+  static const String emulatorHost =
+      String.fromEnvironment('FIREBASE_EMULATOR_HOST', defaultValue: '10.0.2.2');
 
   /// Whether Firebase has already been initialized.
   bool _initialized = false;
@@ -45,6 +56,13 @@ class FirebaseService {
 
     try {
       await Firebase.initializeApp();
+      if (useEmulator) {
+        // Local testing only: build with
+        //   --dart-define=USE_FIREBASE_EMULATOR=true [--dart-define=FIREBASE_EMULATOR_HOST=10.0.2.2]
+        await FirebaseAuth.instance.useAuthEmulator(emulatorHost, 9099);
+        FirebaseFirestore.instance.useFirestoreEmulator(emulatorHost, 8080);
+        AppLogger.w('FirebaseService', 'Using Firebase emulators at $emulatorHost');
+      }
       _initialized = true;
       AppLogger.i('FirebaseService', 'Firebase initialized successfully.');
     } catch (e, stackTrace) {

@@ -85,7 +85,7 @@ class PermissionRevokedHandler {
       final notification = NotificationModel(
         id: const Uuid().v4(),
         familyId: _familyId,
-        type: NotificationType.deviceOffline,
+        type: NotificationType.permissionRevoked,
         title: '⚠️ Permission Revoked',
         body:
             'Usage stats permission was revoked on $_deviceName. '

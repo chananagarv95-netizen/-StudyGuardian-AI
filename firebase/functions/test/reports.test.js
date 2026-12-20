@@ -1,0 +1,43 @@
+// Runs the report builder against the Firestore emulator with seeded data.
+//   npx firebase-tools emulators:exec --only firestore "npm --prefix firebase/functions test"
+const {test} = require("node:test");
+const assert = require("node:assert");
+process.env.GCLOUD_PROJECT ||= "demo-studyguardian";
+const fns = require("../lib/index.js");
+const {getFirestore} = require("firebase-admin/firestore");
+const db = getFirestore();
+
+test("date helpers", () => {
+  assert.strictEqual(fns.shiftKey("2026-03-01", -1), "2026-02-28");
+  assert.strictEqual(fns.shiftKey("2026-12-31", 1), "2027-01-01");
+});
+
+test("daily + weekly reports aggregate synced data", async () => {
+  await db.doc("families/f1").set({parentIds: ["p1"], childIds: ["c1"]});
+  await db.doc("devices/d1").set({familyId: "f1", userId: "c1", deviceName: "Tab"});
+  for (const [date, score, edu, total] of [["2026-12-20", 60, 90, 150], ["2026-12-19", 40, 30, 120]]) {
+    await db.doc(`study_analytics/d1_${date}`).set({deviceId: "d1", date, studyScore: score,
+      focusScore: 50, distractionScore: 20, educationTime: edu, totalScreenTime: total, aiSummary: `s-${date}`});
+    await db.doc(`daily_usage/d1_${date}`).set({deviceId: "d1", date, totalScreenTime: total,
+      apps: [{packageName: "a.edu", appName: "Edu", category: "education", foregroundTime: edu},
+             {packageName: "b.game", appName: "Game", category: "games", foregroundTime: total - edu}]});
+  }
+  // 2026-12-21 is a Monday: yesterday's daily + last week's weekly.
+  const made = await fns.generateReportsFor("2026-12-21");
+  assert.strictEqual(made, 1);
+
+  const daily = (await db.doc("reports/d1_daily_2026-12-20").get()).data();
+  assert.strictEqual(daily.familyId, "f1");
+  assert.strictEqual(daily.data.studyScore, 60);
+  assert.strictEqual(daily.data.summary, "s-2026-12-20");
+  assert.deepStrictEqual(daily.data.topApps.map((a) => a.packageName), ["a.edu", "b.game"]);
+
+  const weekly = (await db.doc("reports/d1_weekly_2026-12-14").get()).data();
+  assert.strictEqual(weekly.data.daysWithData, 2);
+  assert.strictEqual(weekly.data.studyScore, 50);
+  assert.strictEqual(weekly.data.totalScreenTime, 270);
+  assert.deepStrictEqual(weekly.data.topApps.map((a) => [a.packageName, a.minutes]), [["b.game", 150], ["a.edu", 120]]);
+
+  const notes = await db.collection("notifications").where("familyId", "==", "f1").get();
+  assert.ok(notes.docs.some((d) => d.data().type === "dailyReportReady"));
+});

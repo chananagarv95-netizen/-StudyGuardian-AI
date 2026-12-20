@@ -1,17 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
-import '../../../core/di/providers.dart';
 
 /// Animated splash screen with auto-navigation.
-class SplashScreen extends ConsumerStatefulWidget {
+class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  ConsumerState<SplashScreen> createState() => _SplashScreenState();
+  State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends ConsumerState<SplashScreen>
+class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
@@ -30,19 +27,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     _scaleAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeOutBack),
     );
+    // Shown while the auth state loads; the router redirects away from it.
     _controller.forward();
-
-    // Navigate after delay
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) {
-        final authState = ref.read(authStateProvider);
-        if (authState.valueOrNull != null) {
-          context.go('/dashboard');
-        } else {
-          context.go('/login');
-        }
-      }
-    });
   }
 
   @override

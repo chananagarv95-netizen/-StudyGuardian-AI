@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-/// QR code scanner screen for pairing devices.
+/// Scans the pairing QR code shown in the parent app; pops with its text.
 class ScanQRScreen extends StatefulWidget {
   const ScanQRScreen({super.key});
 
@@ -29,14 +29,13 @@ class _ScanQRScreenState extends State<ScanQRScreen> {
             controller: _controller,
             onDetect: (capture) {
               if (_scanned) return;
-              final barcodes = capture.barcodes;
-              if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
+              final value = capture.barcodes.firstOrNull?.rawValue;
+              if (value != null) {
                 _scanned = true;
-                Navigator.of(context).pop(barcodes.first.rawValue);
+                Navigator.of(context).pop(value);
               }
             },
           ),
-          // Overlay with viewfinder
           Center(
             child: Container(
               width: 250,
@@ -52,7 +51,7 @@ class _ScanQRScreenState extends State<ScanQRScreen> {
             left: 0,
             right: 0,
             child: Text(
-              'Point camera at the QR code',
+              "Point the camera at the code on your parent's phone",
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: Colors.white),
             ),

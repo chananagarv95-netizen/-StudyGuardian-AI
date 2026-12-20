@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Foreground service, boot receiver and usage access are declared by the sg_native plugin -->
     <!-- Foreground Service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -19,6 +20,10 @@
 
     <!-- Battery Optimization -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- Camera: scanning the parent's pairing QR code -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -49,40 +54,8 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager initialization provider -->
-        <provider
-            android:name="androidx.startup.InitializationProvider"
-            android:authorities="${applicationId}.androidx-startup"
-            android:exported="false"
-            tools:node="merge">
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                android:value="androidx.startup"
-                tools:node="remove" />
-        </provider>
 
-        <!-- Boot completed receiver to restart monitoring after reboot -->
-        <receiver
-            android:name=".receivers.BootReceiver"
-            android:exported="false"
-            android:enabled="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <!-- Xiaomi/Redmi specific -->
-                <action android:name="android.intent.action.REBOOT" />
-            </intent-filter>
-        </receiver>
 
-        <!-- Foreground Monitoring Service -->
-        <service
-            android:name=".services.ForegroundMonitoringService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                      android:value="Monitoring child device usage and health" />
-        </service>
 
         <meta-data android:name="flutterEmbedding" android:value="2" />
     </application>

@@ -99,7 +99,7 @@ class SettingsScreen extends ConsumerWidget {
                     leading: const Icon(Icons.devices, color: Color(0xFF10B981)),
                     title: const Text('Paired Devices'),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/pairing'), // Assumes pairing or device list route
+                    onTap: () => context.push('/devices'),
                   ),
                 ],
               ),
@@ -128,7 +128,13 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/pin-setup'),
+                    onTap: () async {
+                      await context.push('/pin-setup');
+                      // Setting a PIN in this session must not lock the
+                      // parent out immediately; it applies from next launch.
+                      ref.read(appUnlockedProvider.notifier).state = true;
+                      ref.invalidate(securityServiceProvider);
+                    },
                   ),
                   const Divider(height: 1),
                   SwitchListTile(
@@ -153,6 +159,7 @@ class SettingsScreen extends ConsumerWidget {
                         }
                       }
                       await securityService.setBiometricEnabled(value);
+                      ref.invalidate(securityServiceProvider);
                     },
                   ),
                 ],
@@ -239,11 +246,10 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     if (confirm == true) {
-      final authService = ref.read(authServiceProvider);
-      await authService.signOut();
-      if (context.mounted) {
-        context.go('/login');
-      }
+      await ref.read(authServiceProvider).signOut();
+      ref.read(appUnlockedProvider.notifier).state = false;
+      ref.read(selectedDeviceIdProvider.notifier).state = null;
+      // The router redirects to /login when the auth state changes.
     }
   }
 }

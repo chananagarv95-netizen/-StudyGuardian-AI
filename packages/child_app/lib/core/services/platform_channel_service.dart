@@ -18,25 +18,28 @@ class PlatformChannelService {
   // Usage Stats
   // ===========================================================================
 
-  /// Queries native UsageStatsManager for app usage data in the given range.
+  /// Replays Android usage events for [startTime, endTime) (epoch ms).
   ///
-  /// [startTime] and [endTime] are epoch milliseconds.
-  /// Returns a list of per-app usage maps, or an empty list on failure.
-  Future<List<Map<String, dynamic>>> getUsageStats(
-      int startTime, int endTime) async {
+  /// Returns `{apps: [{packageName, appName, foregroundTime, openCount,
+  /// longestSession, backgroundTime}], unlockCount, appSwitchCount}` with
+  /// times in minutes. Empty data when access is missing or the call fails.
+  Future<UsageSnapshot> getUsageStats(int startTime, int endTime) async {
     try {
-      final result = await _channel.invokeMethod<List<dynamic>>(
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         kMethodGetUsageStats,
         {'startTime': startTime, 'endTime': endTime},
       );
-
-      if (result == null) return [];
-      return result
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      if (result == null) return const UsageSnapshot();
+      return UsageSnapshot(
+        apps: (result['apps'] as List? ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
+        unlockCount: (result['unlockCount'] as num?)?.toInt() ?? 0,
+        appSwitchCount: (result['appSwitchCount'] as num?)?.toInt() ?? 0,
+      );
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to get usage stats', e, st);
-      return [];
+      return const UsageSnapshot();
     }
   }
 
@@ -177,4 +180,17 @@ class PlatformChannelService {
       return [];
     }
   }
+}
+
+/// One window of usage data from the native side.
+class UsageSnapshot {
+  final List<Map<String, dynamic>> apps;
+  final int unlockCount;
+  final int appSwitchCount;
+
+  const UsageSnapshot({
+    this.apps = const [],
+    this.unlockCount = 0,
+    this.appSwitchCount = 0,
+  });
 }

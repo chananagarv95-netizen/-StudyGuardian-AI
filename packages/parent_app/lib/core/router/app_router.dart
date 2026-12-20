@@ -6,7 +6,6 @@ import '../../presentation/screens/splash/splash_screen.dart';
 import '../../presentation/screens/auth/login_screen.dart';
 import '../../presentation/screens/auth/register_screen.dart';
 import '../../presentation/screens/pairing/pairing_screen.dart';
-import '../../presentation/screens/pairing/scan_qr_screen.dart';
 import '../../presentation/screens/pairing/device_list_screen.dart';
 import '../../presentation/screens/dashboard/dashboard_screen.dart';
 import '../../presentation/screens/app_usage/app_usage_screen.dart';
@@ -19,7 +18,6 @@ import '../../presentation/screens/reports/report_detail_screen.dart';
 import '../../presentation/screens/notifications/notifications_screen.dart';
 import '../../presentation/screens/settings/settings_screen.dart';
 import '../../presentation/screens/security/pin_setup_screen.dart';
-import '../../presentation/screens/security/auth_gate_screen.dart';
 import '../../presentation/screens/study_coach/study_coach_screen.dart';
 import '../../presentation/screens/app_usage/category_usage_screen.dart';
 import '../di/providers.dart';
@@ -28,26 +26,28 @@ import '../di/providers.dart';
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
 /// GoRouter provider with auth-aware redirect logic.
+///
+/// The router is created once; auth changes re-run [GoRouter.redirect] via
+/// [GoRouter.refreshListenable]. (Rebuilding the router on every auth change,
+/// as before, reset navigation to the splash screen.)
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authStateProvider);
+  final refresh = ValueNotifier<int>(0);
+  ref.listen(authStateProvider, (_, __) => refresh.value++);
+  ref.onDispose(refresh.dispose);
 
   return GoRouter(
     initialLocation: '/splash',
+    refreshListenable: refresh,
     redirect: (context, state) {
-      final isLoggedIn = authState.valueOrNull != null;
-      final isSplash = state.matchedLocation == '/splash';
-      final isAuthRoute = state.matchedLocation == '/login' ||
-          state.matchedLocation == '/register';
-
-      // Allow splash to render first
-      if (isSplash) return null;
-
-      // Redirect unauthenticated users to login
-      if (!isLoggedIn && !isAuthRoute) return '/login';
-
-      // Redirect authenticated users away from auth screens
-      if (isLoggedIn && isAuthRoute) return '/dashboard';
-
+      final auth = ref.read(authStateProvider);
+      final loc = state.matchedLocation;
+      if (auth.isLoading && !auth.hasValue) {
+        return loc == '/splash' ? null : '/splash';
+      }
+      final isLoggedIn = auth.valueOrNull != null;
+      final isAuthRoute = loc == '/login' || loc == '/register';
+      if (!isLoggedIn) return isAuthRoute ? null : '/login';
+      if (isAuthRoute || loc == '/splash') return '/dashboard';
       return null;
     },
     routes: [
@@ -68,10 +68,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const PairingScreen(),
       ),
       GoRoute(
-        path: '/scan-qr',
-        builder: (context, state) => const ScanQRScreen(),
-      ),
-      GoRoute(
         path: '/devices',
         builder: (context, state) => const DeviceListScreen(),
       ),
@@ -89,6 +85,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/usage/detail/:packageName',
         builder: (context, state) => AppDetailScreen(
           packageName: state.pathParameters['packageName']!,
+          date: state.uri.queryParameters['date'],
         ),
       ),
       GoRoute(
@@ -111,10 +108,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/pin-setup',
         builder: (context, state) => const PinSetupScreen(),
-      ),
-      GoRoute(
-        path: '/auth-gate',
-        builder: (context, state) => const AuthGateScreen(),
       ),
       GoRoute(
         path: '/study-coach',

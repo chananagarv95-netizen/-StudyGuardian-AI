@@ -2,16 +2,67 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
+import '../../core/services/monitoring_controller.dart';
 
 /// Child app home screen displaying monitoring status and key stats.
 ///
 /// Displays: Study Time, Battery, Sync Status, Device Status, Current Goal.
 /// Does NOT allow changing settings or disabling monitoring.
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
+  MonitoringController? _monitor;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final deviceId = ref.read(pairedDeviceIdProvider);
+    if (deviceId != null) {
+      _monitor = MonitoringController(
+        deviceId: deviceId,
+        platform: ref.read(platformChannelServiceProvider),
+        firestore: ref.read(firestoreServiceProvider),
+        hive: ref.read(hiveServiceProvider),
+        onChanged: _refresh,
+        // The router sends the device back to /join-family.
+        onUnpaired: () =>
+            ref.read(pairedDeviceIdProvider.notifier).state = null,
+      )..start();
+    }
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    ref.invalidate(foregroundServiceProvider);
+    ref.invalidate(localDeviceStatusProvider);
+    ref.invalidate(deviceProvider);
+    setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // Usage Access may have been revoked in Settings; the router reacts.
+    ref.invalidate(usagePermissionProvider);
+    _monitor?.syncNow();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _monitor?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final familyAsync = ref.watch(familyProvider);
     final isForegroundRunning =
         ref.watch(foregroundServiceProvider).valueOrNull ?? false;
@@ -97,13 +148,14 @@ class HomeScreen extends ConsumerWidget {
             // ─── Quick Stats Grid ─────────────────────────────────────
             deviceStatusAsync.when(
               data: (status) {
-                final battery = status['battery'] as int? ?? 0;
+                final battery = (status['battery'] as num?)?.toInt() ?? 0;
                 final isCharging = status['isCharging'] as bool? ?? false;
                 final networkType = status['networkType'] as String? ?? 'Unknown';
-                final storageUsed = status['storageUsed'] as int? ?? 0;
-                final storageTotal = status['storageTotal'] as int? ?? 1;
-                final storagePercent =
-                    ((storageUsed / storageTotal) * 100).round();
+                final storageUsed = (status['storageUsed'] as num?) ?? 0;
+                final storageTotal = (status['storageTotal'] as num?) ?? 0;
+                final storagePercent = storageTotal > 0
+                    ? ((storageUsed / storageTotal) * 100).round()
+                    : 0;
 
                 return GridView.count(
                   crossAxisCount: 2,
@@ -147,13 +199,7 @@ class HomeScreen extends ConsumerWidget {
                         loading: () => '...',
                         error: (_, __) => 'N/A',
                       ),
-                      subtitle: deviceAsync.when(
-                        data: (d) => d?.lastSeen != null
-                            ? _timeAgo(d!.lastSeen)
-                            : 'Never',
-                        loading: () => '...',
-                        error: (_, __) => 'Error',
-                      ),
+                      subtitle: _syncSubtitle(deviceAsync.valueOrNull?.lastSeen),
                     ),
                   ],
                 );
@@ -215,6 +261,19 @@ class HomeScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// Latest of this app's own last sync and the server's lastSeen (which
+  /// also moves when WorkManager syncs in the background).
+  String _syncSubtitle(DateTime? serverLastSeen) {
+    final monitor = _monitor;
+    if (monitor == null) return 'Not paired';
+    if (monitor.isSyncing) return 'Syncing…';
+    if (monitor.lastError != null) return 'Last sync failed';
+    final local = monitor.lastSyncAt;
+    final latest = [local, serverLastSeen].whereType<DateTime>().fold<DateTime?>(
+        null, (a, b) => a == null || b.isAfter(a) ? b : a);
+    return latest == null ? 'Never' : 'Synced ${_timeAgo(latest)}';
   }
 
   String _timeAgo(DateTime dateTime) {

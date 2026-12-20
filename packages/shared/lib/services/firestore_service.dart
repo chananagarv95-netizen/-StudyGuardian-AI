@@ -45,12 +45,18 @@ class FirestoreService {
     try {
       final doc = await _db.collection('users').doc(userId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return UserModel.fromJson(doc.data()!);
+      return UserModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get user $userId',
           e, stackTrace);
       rethrow;
     }
+  }
+
+  /// Streams the user document for [userId] (`null` until it exists).
+  Stream<UserModel?> streamUser(String userId) {
+    return _db.collection('users').doc(userId).snapshots().map(
+        (s) => s.exists ? UserModel.fromFirestore(s) : null);
   }
 
   /// Updates specific fields on the user document for [userId].
@@ -69,14 +75,80 @@ class FirestoreService {
   // Families
   // ===========================================================================
 
-  /// Creates or overwrites a family document at `families/{family.id}`.
+  /// Creates a family document at `families/{family.id}` together with its
+  /// lookup document `pairing_codes/{family.pairingCode}`.
+  ///
+  /// The lookup document is what lets a child device that is not yet a
+  /// family member turn a typed code into a family id (security rules allow
+  /// `get` on a single code but never listing them).
   Future<void> createFamily(FamilyModel family) async {
     try {
-      await _db.collection('families').doc(family.id).set(family.toFirestore());
+      final batch = _db.batch();
+      batch.set(_db.collection('families').doc(family.id), family.toFirestore());
+      batch.set(_db.collection('pairing_codes').doc(family.pairingCode), {
+        'familyId': family.id,
+        'createdBy': family.primaryParentId,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
       AppLogger.i('Firestore', 'Family created: ${family.id}');
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to create family ${family.id}',
           e, stackTrace);
+      rethrow;
+    }
+  }
+
+  /// Adds [childId] to the family whose pairing code is [code].
+  ///
+  /// Returns the family id, or `null` when the code does not exist.
+  Future<String?> joinFamilyByCode(String code, String childId) async {
+    try {
+      final codeDoc =
+          await _db.collection('pairing_codes').doc(code.toUpperCase()).get();
+      final familyId = codeDoc.data()?['familyId'] as String?;
+      if (familyId == null) return null;
+      await addChildToFamily(familyId, childId);
+      return familyId;
+    } catch (e, stackTrace) {
+      AppLogger.e('Firestore', 'Failed to join family by code', e, stackTrace);
+      rethrow;
+    }
+  }
+
+  /// Streams the first family in which [userId] is a parent (or `null`).
+  Stream<FamilyModel?> streamFamilyForParent(String userId) {
+    return _db
+        .collection('families')
+        .where('parentIds', arrayContains: userId)
+        .limit(1)
+        .snapshots()
+        // Skip locally-pending snapshots: right after the parent creates the
+        // family, the cache emits it before the server has it, and queries
+        // gated on membership (devices, notifications) were then rejected
+        // with PERMISSION_DENIED (seen on the emulator).
+        .where((s) => !s.metadata.hasPendingWrites)
+        .map((s) => s.docs.isEmpty ? null : FamilyModel.fromFirestore(s.docs.first));
+  }
+
+  /// Streams all devices registered to [familyId].
+  Stream<List<DeviceModel>> streamDevicesByFamily(String familyId) {
+    return _db
+        .collection('devices')
+        .where('familyId', isEqualTo: familyId)
+        .snapshots()
+        .map((s) => s.docs.map(DeviceModel.fromFirestore).toList());
+  }
+
+  /// Stores an FCM registration token on the user's profile so Cloud
+  /// Functions can push alerts to this device.
+  Future<void> addFcmToken(String userId, String token) async {
+    try {
+      await _db.collection('users').doc(userId).update({
+        'fcmTokens': FieldValue.arrayUnion([token]),
+      });
+    } catch (e, stackTrace) {
+      AppLogger.e('Firestore', 'Failed to save FCM token', e, stackTrace);
       rethrow;
     }
   }
@@ -88,7 +160,7 @@ class FirestoreService {
     try {
       final doc = await _db.collection('families').doc(familyId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return FamilyModel.fromJson(doc.data()!);
+      return FamilyModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get family $familyId',
           e, stackTrace);
@@ -108,7 +180,7 @@ class FirestoreService {
           .get();
 
       if (query.docs.isEmpty) return null;
-      return FamilyModel.fromJson(query.docs.first.data());
+      return FamilyModel.fromFirestore(query.docs.first);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get family by pairing code',
           e, stackTrace);
@@ -138,7 +210,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => FamilyModel.fromJson(doc.data()))
+          .map((doc) => FamilyModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get families for user $userId',
@@ -156,7 +228,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => FamilyModel.fromJson(doc.data()))
+          .map((doc) => FamilyModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get families for child $userId',
@@ -218,7 +290,7 @@ class FirestoreService {
     try {
       final doc = await _db.collection('devices').doc(deviceId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return DeviceModel.fromJson(doc.data()!);
+      return DeviceModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get device $deviceId',
           e, stackTrace);
@@ -235,7 +307,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => DeviceModel.fromJson(doc.data()))
+          .map((doc) => DeviceModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get devices for family $familyId',
@@ -298,7 +370,7 @@ class FirestoreService {
       final doc =
           await _db.collection('device_status').doc(deviceId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return DeviceStatusModel.fromJson(doc.data()!);
+      return DeviceStatusModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get device status for $deviceId',
           e, stackTrace);
@@ -316,7 +388,7 @@ class FirestoreService {
         .snapshots()
         .map((snapshot) {
       if (!snapshot.exists || snapshot.data() == null) return null;
-      return DeviceStatusModel.fromJson(snapshot.data()!);
+      return DeviceStatusModel.fromFirestore(snapshot);
     }).handleError((Object e, StackTrace stackTrace) {
       AppLogger.e('Firestore', 'Error streaming device status for $deviceId',
           e, stackTrace);
@@ -350,12 +422,31 @@ class FirestoreService {
       final docId = '${deviceId}_$date';
       final doc = await _db.collection('daily_usage').doc(docId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return DailyUsageModel.fromJson(doc.data()!);
+      return DailyUsageModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get daily usage for $deviceId on $date',
           e, stackTrace);
       rethrow;
     }
+  }
+
+  /// Streams the daily usage document for [deviceId] on [date] (`yyyy-MM-dd`).
+  Stream<DailyUsageModel?> streamDailyUsage(String deviceId, String date) {
+    return _db
+        .collection('daily_usage')
+        .doc('${deviceId}_$date')
+        .snapshots()
+        .map((s) => s.exists ? DailyUsageModel.fromFirestore(s) : null);
+  }
+
+  /// Streams the study analytics document for [deviceId] on [date].
+  Stream<StudyAnalyticsModel?> streamDailyAnalytics(
+      String deviceId, String date) {
+    return _db
+        .collection('study_analytics')
+        .doc('${deviceId}_$date')
+        .snapshots()
+        .map((s) => s.exists ? StudyAnalyticsModel.fromFirestore(s) : null);
   }
 
   /// Returns daily usage documents for [deviceId] within the inclusive
@@ -377,7 +468,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => DailyUsageModel.fromJson(doc.data()))
+          .map((doc) => DailyUsageModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get usage for $deviceId ($startDate – $endDate)', e, stackTrace);
@@ -416,7 +507,7 @@ class FirestoreService {
       final doc =
           await _db.collection('study_analytics').doc(docId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return StudyAnalyticsModel.fromJson(doc.data()!);
+      return StudyAnalyticsModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get study analytics for $deviceId on $date', e, stackTrace);
       rethrow;
@@ -442,7 +533,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => StudyAnalyticsModel.fromJson(doc.data()))
+          .map((doc) => StudyAnalyticsModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get analytics for $deviceId ($startDate – $endDate)', e, stackTrace);
@@ -540,7 +631,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => NotificationModel.fromJson(doc.data()))
+          .map((doc) => NotificationModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get notifications for family $familyId', e, stackTrace);
@@ -593,7 +684,7 @@ class FirestoreService {
         .orderBy('timestamp', descending: true)
         .snapshots()
         .map((snapshot) => snapshot.docs
-            .map((doc) => NotificationModel.fromJson(doc.data()))
+            .map((doc) => NotificationModel.fromFirestore(doc))
             .toList())
         .handleError((Object e, StackTrace stackTrace) {
       AppLogger.e('Firestore', 'Error streaming notifications for family $familyId', e, stackTrace);
