@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -138,10 +137,9 @@ class DeviceInfoScreen extends ConsumerWidget {
     );
     if (ok != true) return;
     try {
-      await FirebaseFirestore.instance
-          .collection('devices')
-          .doc(device.id)
-          .delete();
+      // Keeps the record (history stays readable) and removes the child from
+      // the family, which revokes its access.
+      await ref.read(firestoreServiceProvider).unpairDevice(device);
       if (context.mounted) context.pop();
     } catch (e) {
       if (context.mounted) {

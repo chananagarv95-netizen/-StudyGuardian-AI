@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared/services/firestore_service.dart';
@@ -20,6 +22,7 @@ class PushService {
 
   static final _local = FlutterLocalNotificationsPlugin();
   static bool _foregroundListening = false;
+  static StreamSubscription<String>? _tokenRefresh;
 
   /// Creates the Android channel and shows pushes that arrive while the app
   /// is open (Android only shows them automatically in the background).
@@ -61,11 +64,28 @@ class PushService {
       await messaging.requestPermission();
       final token = await messaging.getToken();
       if (token != null) await firestore.addFcmToken(uid, token);
-      messaging.onTokenRefresh.listen((t) => firestore
+      await _tokenRefresh?.cancel(); // one listener per signed-in parent
+      _tokenRefresh = messaging.onTokenRefresh.listen((t) => firestore
           .addFcmToken(uid, t)
           .catchError((Object e) => AppLogger.e('Push', 'Token refresh save failed', e)));
     } catch (e) {
       AppLogger.w('Push', 'Push registration skipped: $e');
+    }
+  }
+
+  /// Call before signing out: detaches this phone's token from [uid] so the
+  /// previous family's alerts stop arriving here, and drops the token.
+  static Future<void> unregisterForUser(
+      String uid, FirestoreService firestore) async {
+    try {
+      await _tokenRefresh?.cancel();
+      _tokenRefresh = null;
+      final messaging = FirebaseMessaging.instance;
+      final token = await messaging.getToken();
+      if (token != null) await firestore.removeFcmToken(uid, token);
+      await messaging.deleteToken();
+    } catch (e) {
+      AppLogger.w('Push', 'Push unregistration skipped: $e');
     }
   }
 }

@@ -12,9 +12,9 @@
 
 | 👨‍👩‍👧 For parents (Parent app) | 🎒 For students (Child app) |
 |:--|:--|
-| A dashboard of today's screen time, app usage and study analytics | Runs quietly in the background and syncs app usage about every 15 minutes |
-| An AI Study Coach, daily/weekly/monthly reports with PDF and CSV export | A simple home screen with battery, network, storage and sync status |
-| Alerts for long screen time, study milestones and offline or low-battery devices | Settings are read-only, so nothing needs to be managed on the child's phone |
+| A dashboard of today's screen time, app usage and study analytics | Runs a monitoring service and schedules periodic background sync (15-minute minimum) |
+| An AI Study Coach and daily/weekly/monthly reports with PDF and CSV export | A simple home screen with battery, network, storage and sync status |
+| In-app alerts and a notification history | Settings are read-only, so nothing needs to be managed on the child's phone |
 | PIN and biometric lock on the parent app | Parents are told if a required permission is revoked |
 
 </div>
@@ -25,10 +25,10 @@
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 
 > [!IMPORTANT]
-> **Status: v0.5.0, in development.** Parent and child apps, Firebase rules and Cloud Functions are built (113 Dart files); it has not been released to an app store. See [`PROJECT_STATE.md`](PROJECT_STATE.md) for exactly what is done.
+> **Status: v0.5.0, in development.** The parent → pairing → child sync → dashboard → unpair flow worked on an Android emulator; the apps have not been released to an app store. Push delivery, production report schedules, QR scanning, biometrics and Google sign-in remain unverified. See [`BIOPSY_REPORT.md`](BIOPSY_REPORT.md) for the checks and known limits.
 
 > [!NOTE]
-> **A privacy-first parental monitoring system** that helps families balance screen time, track study habits, and promote healthy digital wellness — powered by Flutter, Firebase, and on-device AI analytics.
+> **A privacy-first parental monitoring system** that helps families balance screen time, track study habits, and promote healthy digital wellness — powered by Flutter and Firebase.
 
 > **At a glance**
 >
@@ -76,19 +76,21 @@ StudyGuardian AI is a **dual-app system** consisting of:
 
 Both apps connect to a shared **Firebase backend** for real-time data synchronization. The child app runs background services to collect usage data, while the parent app provides an intuitive dashboard for monitoring and insights.
 
+To pair, the parent opens **Pair Device** to show a six-character family code and QR code. On the child phone, tap **Set up with family code**; the app signs in anonymously, then the child enters the code (or scans the QR code) and joins the family. Codes are looked up in `pairing_codes/{code}`. Grant Usage Access on the child phone to start monitoring. QR scanning has not yet been verified on a real device.
+
 ---
 
 ## ✨ Features
 
 | Area | What you get |
 |------|--------------|
-| **📊 Dashboard** | • Real-time overview of child's device activity<br>• Today's screen time summary with hourly breakdown<br>• Active/inactive device status indicator<br>• Battery level and charging status<br>• Quick-access cards for all monitoring categories |
-| **📱 App Usage Monitoring** | • Per-app usage time tracking with daily/weekly/monthly views<br>• App categorization (Education, Social Media, Games, Productivity, etc.)<br>• Most-used apps ranking with trend indicators<br>• Usage comparison charts across time periods<br>• Category-wise usage distribution pie charts |
-| **📖 Study Analytics** | • Daily study time tracking with focus score calculation<br>• Study session detection (based on educational app usage patterns)<br>• Break detection and productivity rating<br>• Weekly study goal progress tracking<br>• Study vs. entertainment ratio analysis<br>• Historical trend charts with 7-day, 30-day, and 90-day views |
-| **🔔 Notifications** | • Real-time alerts for excessive screen time<br>• Study milestone notifications (e.g., "2-hour study streak!")<br>• Device offline/online status changes<br>• Low battery warnings from child's device<br>• Custom notification preferences and thresholds<br>• Notification history with read/unread status |
-| **📋 Reports** | • Automated daily, weekly, and monthly report generation<br>• Comprehensive usage summaries with key insights<br>• Exportable report data<br>• Trend analysis with actionable recommendations<br>• Comparative analysis across reporting periods |
+| **📊 Dashboard** | • Live child device status and today's usage and study summaries<br>• Battery and last-sync status |
+| **📱 App Usage Monitoring** | • Per-app usage and category views<br>• A 7-day app-detail chart from synced data |
+| **📖 Study Analytics** | • Study, focus and distraction scores<br>• Week and month views from synced data |
+| **🔔 Notifications** | • In-app pairing alert verified on the emulator<br>• Code for threshold-crossing distraction and low-battery alerts<br>• Read/unread history; push delivery not yet verified |
+| **📋 Reports** | • Daily, weekly and monthly report builder tested on seeded data<br>• Report views with PDF and CSV export controls; production schedules not yet verified |
 | **📱 Device Information** | • Device model, Android version, and platform details<br>• Network connectivity type (WiFi, Mobile Data, Offline)<br>• Screen on/off state tracking<br>• Storage and memory usage overview<br>• Last seen timestamp with relative time display |
-| **🔄 Background Sync** | • Persistent foreground service on child device (with notification)<br>• WorkManager-based periodic sync (every 15 minutes)<br>• Intelligent retry with exponential backoff on failure<br>• Offline data queuing with automatic upload when connectivity returns<br>• Battery-optimized sync scheduling |
+| **🔄 Background Sync** | • Foreground monitoring service on the child device (with notification)<br>• WorkManager-based periodic sync (minimum 15 minutes in the background)<br>• Parent can select Live sync mode while the child app is open; background WorkManager still has a 15-minute minimum |
 
 ---
 
@@ -134,64 +136,18 @@ For a detailed architecture breakdown, see [docs/ARCHITECTURE.md](docs/ARCHITECT
 ```text
 study_guardian_ai/
 ├── README.md                          # This file
-├── docs/
-│   └── ARCHITECTURE.md               # Detailed architecture documentation
+├── firebase.json                      # Rules, indexes, functions, emulators
+├── .firebaserc                        # Default Firebase project
 ├── firebase/
 │   ├── firestore.rules                # Firestore security rules
 │   ├── firestore.indexes.json         # Composite index definitions
-│   └── firebase_options_placeholder.dart  # Firebase config template
+│   ├── functions/                     # Cloud Functions and report tests
+│   └── test/                          # Firestore rules tests
 ├── packages/
-│   ├── shared/                        # Shared library (models, utils, services)
-│   │   └── lib/
-│   │       ├── core/
-│   │       │   ├── constants/         # App-wide constants & strings
-│   │       │   ├── error/             # Failure & exception classes
-│   │       │   ├── network/           # Connectivity checker
-│   │       │   ├── theme/             # Material 3 design tokens
-│   │       │   └── utils/             # Helper functions & extensions
-│   │       ├── data/
-│   │       │   ├── datasources/       # Firebase, Hive, platform channels
-│   │       │   ├── models/            # DTOs with JSON serialization
-│   │       │   └── repositories/      # Repository implementations
-│   │       └── domain/
-│   │           ├── entities/          # Pure business objects
-│   │           └── repositories/      # Abstract repository interfaces
-│   ├── parent_app/                    # Parent monitoring dashboard
-│   │   ├── android/
-│   │   │   ├── app/
-│   │   │   │   └── build.gradle.kts   # Module-level Gradle config
-│   │   │   ├── build.gradle.kts       # Project-level Gradle config
-│   │   │   ├── settings.gradle.kts    # Plugin & repository settings
-│   │   │   └── gradle.properties      # Build properties
-│   │   └── lib/
-│   │       ├── features/
-│   │       │   ├── auth/              # Login, registration, family setup
-│   │       │   ├── dashboard/         # Main overview dashboard
-│   │       │   ├── app_usage/         # App usage monitoring screens
-│   │       │   ├── study_analytics/   # Study tracking & insights
-│   │       │   ├── notifications/     # Notification center
-│   │       │   ├── reports/           # Report generation & viewing
-│   │       │   ├── device_info/       # Device status & details
-│   │       │   └── settings/          # App preferences & config
-│   │       └── main.dart              # App entry point
-│   └── child_app/                     # Child data collection app
-│       ├── android/
-│       │   ├── app/
-│       │   │   └── build.gradle.kts   # Module-level Gradle config
-│       │   ├── build.gradle.kts       # Project-level Gradle config
-│       │   ├── settings.gradle.kts    # Plugin & repository settings
-│       │   └── gradle.properties      # Build properties
-│       └── lib/
-│           ├── features/
-│           │   ├── auth/              # Child login & family join
-│           │   ├── status/            # Current status display
-│           │   └── settings/          # Child app preferences
-│           ├── services/
-│           │   ├── usage_tracker/     # UsageStats API integration
-│           │   ├── sync_service/      # Firebase sync logic
-│           │   └── foreground_service/ # Persistent monitoring service
-│           └── main.dart              # App entry point
-└── pubspec.yaml                       # Root workspace configuration
+│   ├── shared/                        # Shared models and services
+│   ├── parent_app/                    # Parent Android app
+│   └── child_app/                     # Child Android app
+└── docs/                              # Architecture and images
 ```
 
 </details>
@@ -208,28 +164,24 @@ Before you begin, ensure you have the following installed:
 | Dart SDK | 3.4.0 | `dart --version` |
 | Android Studio | 2023.1+ | — |
 | Android SDK | API 34 (Android 14) | SDK Manager |
-| Java JDK | 17 | `java -version` |
-| Node.js | 18+ | `node --version` |
-| Firebase CLI | Latest | `firebase --version` |
-| FlutterFire CLI | Latest | `flutterfire --version` |
+| Java JDK | 21 for local emulators | `java -version` |
+| Node.js | 22 for Cloud Functions | `node --version` |
+| Firebase CLI | 14 for local emulator checks | `firebase --version` |
 | Git | 2.0+ | `git --version` |
 
-### Install Firebase & FlutterFire CLIs
+### Install Firebase CLI
 
-These two command-line tools talk to your Firebase project. Needs Node.js (for `npm`) and Dart.
+The Firebase CLI talks to your Firebase project and runs the local emulators. It needs Node.js.
 
 ```bash
 # Install Firebase CLI
-npm install -g firebase-tools
+npm install -g firebase-tools@14
 
 # Log in to Firebase
 firebase login
-
-# Install FlutterFire CLI
-dart pub global activate flutterfire_cli
 ```
 
-Check it worked: `firebase --version` and `flutterfire --version` each print a version.
+Check it worked: `firebase --version` prints a version.
 
 ---
 
@@ -249,17 +201,9 @@ cd study_guardian_ai
 Fetches the Dart/Flutter packages for the shared library and both apps.
 
 ```bash
-# Install shared package dependencies
-cd packages/shared
-flutter pub get
-
-# Install parent app dependencies
-cd ../parent_app
-flutter pub get
-
-# Install child app dependencies
-cd ../child_app
-flutter pub get
+(cd packages/shared && flutter pub get)
+(cd packages/parent_app && flutter pub get)
+(cd packages/child_app && flutter pub get)
 ```
 
 ### Step 3 · Configure Firebase
@@ -271,13 +215,8 @@ Follow the detailed [Firebase Setup Guide](#-firebase-setup) below.
 Makes installable Android app files (APKs) for both apps.
 
 ```bash
-# Build Parent App (release)
-cd packages/parent_app
-flutter build apk --release
-
-# Build Child App (release)
-cd ../child_app
-flutter build apk --release
+(cd packages/parent_app && flutter build apk --release)
+(cd packages/child_app && flutter build apk --release)
 ```
 
 ### Step 5 · Install on Devices
@@ -286,12 +225,10 @@ Installs each app on a connected Android phone.
 
 ```bash
 # Install Parent App on parent's phone
-cd packages/parent_app
-flutter install
+(cd packages/parent_app && flutter install)
 
 # Install Child App on child's phone
-cd ../child_app
-flutter install
+(cd packages/child_app && flutter install)
 ```
 
 > [!IMPORTANT]
@@ -303,213 +240,76 @@ flutter install
 
 ### Step 1: Create a Firebase Project
 
-The project is the cloud space that holds both apps' data.
+The project is the cloud space that holds both apps' data. The repo-root `firebase.json` points to the rules, indexes, functions and emulator configuration; repo-root `.firebaserc` selects the default project. It currently selects `studyguardian-ai-e52e5`; change it to your own project ID if using another project.
 
 1. Go to [Firebase Console](https://console.firebase.google.com)
 2. Click **"Add project"**
-3. Enter project name: `study-guardian-ai`
-4. Enable Google Analytics (recommended)
+3. Choose a project name and note its project ID
+4. Choose whether to enable Google Analytics
 5. Click **"Create project"**
 
 ### Step 2: Register Android Apps
 
-Register **two separate Android apps** in the same Firebase project:
+Register both apps and their debug variants in the same Firebase project:
 
 | App | Package Name |
 |-----|-------------|
-| Parent App | `com.studyguardian.parent` |
-| Child App | `com.studyguardian.child` |
+| Parent App | `com.studyguardian.parent`, `com.studyguardian.parent.debug` |
+| Child App | `com.studyguardian.child`, `com.studyguardian.child.debug` |
 
-For each app:
-1. Click **"Add app" → Android**
-2. Enter the package name
-3. Download `google-services.json`
-4. Place it in the respective `android/app/` directory
+1. Click **"Add app" → Android** for each of the four package names.
+2. After registering all four, download an updated `google-services.json` containing the release and debug clients.
+3. Place it in each app's `android/app/` directory: `packages/parent_app/android/app/` and `packages/child_app/android/app/`.
+
+The checked-in child `google-services.json` is a placeholder and must be replaced before using a real Firebase project.
 
 ### Step 3: Enable Authentication
 
 1. Go to **Authentication → Sign-in method**
-2. Enable **Email/Password** provider
-3. (Optional) Enable **Google Sign-In** for convenience
+2. Enable **Email/Password** for parents and **Anonymous** for the child's family-code setup
+3. (Optional) Enable **Google Sign-In**; it also needs SHA-1/OAuth configuration and has not been verified on a real device
 
 ### Step 4: Create Firestore Database
 
 1. Go to **Firestore Database → Create database**
 2. Select **Production mode**
 3. Choose your preferred region (e.g., `us-central1`)
-4. Deploy the security rules from `firebase/firestore.rules`
+4. Deploy the repo's rules and indexes in the next step
 
 ### Step 5: Deploy Security Rules & Indexes
 
 Rules decide who may read or write data; indexes make queries fast.
 
 ```bash
-# From the project root
-firebase deploy --only firestore:rules
-firebase deploy --only firestore:indexes
+# From the repo root, using the project selected in .firebaserc
+firebase deploy --only firestore:rules,firestore:indexes
 ```
 
-### Step 6: Enable Cloud Messaging
+### Step 6: Deploy Cloud Functions (Blaze plan)
 
-1. Go to **Cloud Messaging** in the Firebase Console
-2. FCM is enabled by default for new projects
-3. Note your **Server Key** for server-side notifications (if needed)
+Cloud Functions need the Firebase **Blaze plan**. After upgrading, deploy them separately with `firebase deploy --only functions`. Push delivery and scheduled report triggers have not been verified in production.
 
-### Step 7: Configure FlutterFire
+### Step 7: Check Firebase Configuration
 
-Links each app to your Firebase project.
-
-```bash
-# In parent_app directory
-cd packages/parent_app
-flutterfire configure --project=study-guardian-ai
-
-# In child_app directory
-cd ../child_app
-flutterfire configure --project=study-guardian-ai
-```
-
-This generates `lib/firebase_options.dart` in each app with your real credentials.
-
-Check it worked: each app now has a `lib/firebase_options.dart` file.
+Check that each app's `android/app/google-services.json` contains the correct Firebase project ID and both of its package names. The apps use these native Android files at startup.
 
 ---
 
 ## 📊 Firestore Schema
 
-The database layout (Firestore is Firebase's document database; a "collection" is like a table). Expand to see every field.
+The apps use these top-level Firestore collections. See `firebase/firestore.rules` for access rules and the shared models for field definitions.
 
-<details>
-<summary>All collections and fields (click to open)</summary>
-
-### `users` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `email` | `string` | User's email address |
-| `displayName` | `string` | Display name |
-| `role` | `string` | `"parent"` or `"child"` |
-| `familyId` | `string` | Reference to family document |
-| `avatarUrl` | `string?` | Optional profile picture URL |
-| `createdAt` | `timestamp` | Account creation time |
-| `updatedAt` | `timestamp` | Last profile update |
-
-### `families` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `familyName` | `string` | Family display name |
-| `parentIds` | `array<string>` | UIDs of parent accounts |
-| `childIds` | `array<string>` | UIDs of child accounts |
-| `inviteCode` | `string` | 6-digit code for joining |
-| `createdAt` | `timestamp` | Family creation time |
-
-### `devices` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `userId` | `string` | Owner's UID |
-| `familyId` | `string` | Family reference |
-| `deviceName` | `string` | User-friendly device name |
-| `platform` | `string` | `"android"` |
-| `model` | `string` | Device model (e.g., "Pixel 7") |
-| `androidVersion` | `string` | OS version |
-| `lastSeen` | `timestamp` | Last activity timestamp |
-| `isOnline` | `boolean` | Current online status |
-| `createdAt` | `timestamp` | Device registration time |
-
-### `deviceStatus` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `deviceId` | `string` | Reference to device document |
-| `userId` | `string` | Device owner's UID |
-| `familyId` | `string` | Family reference |
-| `batteryLevel` | `number` | Battery percentage (0-100) |
-| `isCharging` | `boolean` | Whether device is charging |
-| `isScreenOn` | `boolean` | Screen on/off state |
-| `networkType` | `string` | `"wifi"`, `"mobile"`, `"none"` |
-| `lastUpdated` | `timestamp` | Last status update |
-
-### `appUsage` Collection → `daily/{date}` → `apps/{packageName}`
-
-**Top-level document (`appUsage/{deviceId}`):**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `deviceId` | `string` | Device reference |
-| `userId` | `string` | Device owner's UID |
-| `familyId` | `string` | Family reference |
-
-**Daily sub-document (`daily/{date}`):**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `date` | `string` | ISO date (e.g., `"2025-01-15"`) |
-| `totalScreenTimeMinutes` | `number` | Total screen time in minutes |
-| `appUsageMap` | `map` | Package name → minutes map |
-| `syncedAt` | `timestamp` | Last sync timestamp |
-
-**App sub-document (`daily/{date}/apps/{packageName}`):**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `packageName` | `string` | Android package name |
-| `appName` | `string` | Human-readable app name |
-| `categoryTag` | `string` | Category classification |
-| `usageMinutes` | `number` | Total usage in minutes |
-| `openCount` | `number` | Number of times opened |
-| `firstUsed` | `timestamp` | First usage in the day |
-| `lastUsed` | `timestamp` | Most recent usage |
-
-### `studyAnalytics` Collection → `daily/{date}`
-
-**Top-level document (`studyAnalytics/{userId}`):**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `userId` | `string` | User reference |
-| `familyId` | `string` | Family reference |
-
-**Daily sub-document (`daily/{date}`):**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `date` | `string` | ISO date |
-| `totalStudyMinutes` | `number` | Total study time in minutes |
-| `focusScore` | `number` | Focus score (0.0 - 1.0) |
-| `studySessions` | `array<map>` | Array of session objects |
-| `breaksTaken` | `number` | Number of breaks taken |
-| `productivityRating` | `string` | `"low"`, `"medium"`, `"high"` |
-| `syncedAt` | `timestamp` | Last sync timestamp |
-
-### `reports` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `familyId` | `string` | Family reference |
-| `childUserId` | `string` | Subject child's UID |
-| `reportType` | `string` | `"daily"`, `"weekly"`, `"monthly"` |
-| `generatedAt` | `timestamp` | Report generation time |
-| `periodStart` | `timestamp` | Reporting period start |
-| `periodEnd` | `timestamp` | Reporting period end |
-| `data` | `map` | Report summary data |
-
-### `notifications` Collection
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `familyId` | `string` | Family reference |
-| `targetUserId` | `string` | Notification recipient UID |
-| `sourceUserId` | `string` | Notification sender UID |
-| `type` | `string` | Notification type identifier |
-| `title` | `string` | Notification title |
-| `body` | `string` | Notification body text |
-| `data` | `map` | Additional structured data |
-| `isRead` | `boolean` | Read/unread status |
-| `createdAt` | `timestamp` | Creation timestamp |
-
-</details>
+| Collection | What it stores |
+|------------|----------------|
+| `users/{userId}` | Parent and child profiles, including `role` |
+| `families/{familyId}` | `name`, `pairingCode`, `primaryParentId`, `parentIds` and `childIds` |
+| `pairing_codes/{code}` | A code-to-`familyId` lookup for joining a family |
+| `devices/{deviceId}` | A paired child's device and its sync mode |
+| `device_status/{deviceId}` | Latest battery, network and device status |
+| `daily_usage/{deviceId}_{date}` | Daily totals, hourly breakdown and an `apps` array |
+| `study_analytics/{deviceId}_{date}` | Daily study metrics for a device |
+| `reports/{reportId}` | Daily, weekly and monthly reports written by Cloud Functions |
+| `notifications/{notificationId}` | In-app alerts with a `read` field |
 
 ---
 
@@ -523,19 +323,20 @@ The database layout (Firestore is Firebase's document database; a "collection" i
 | `ACCESS_NETWORK_STATE` | Detect connectivity changes | Normal (auto-granted) |
 | `RECEIVE_BOOT_COMPLETED` | Restart services after reboot | Normal (auto-granted) |
 | `FOREGROUND_SERVICE` | Run persistent monitoring service | Normal (auto-granted) |
-| `FOREGROUND_SERVICE_DATA_SYNC` | Foreground service type declaration | Normal (auto-granted) |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | Foreground monitoring service type | Normal (auto-granted) |
 | `POST_NOTIFICATIONS` | Show foreground service notification | Runtime (Android 13+) |
 | `PACKAGE_USAGE_STATS` | Access UsageStats API for app usage data | Special (Settings redirect) |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Prevent service from being killed | Special (Settings redirect) |
 | `WAKE_LOCK` | Keep CPU awake during sync operations | Normal (auto-granted) |
+| `CAMERA` | Scan the parent's pairing QR code | Runtime |
 
 ### Parent App Permissions
 
 | Permission | Purpose | Type |
 |------------|---------|------|
 | `INTERNET` | Firebase data retrieval | Normal (auto-granted) |
-| `ACCESS_NETWORK_STATE` | Detect connectivity for real-time updates | Normal (auto-granted) |
 | `POST_NOTIFICATIONS` | Show alert notifications from child device | Runtime (Android 13+) |
+| `USE_BIOMETRIC` | Unlock the parent app when enabled | Normal (auto-granted) |
 
 > [!IMPORTANT]
 > The `PACKAGE_USAGE_STATS` permission requires the user to manually enable it in **Settings → Apps → Special access → Usage access**. The child app provides an in-app guide to walk users through this process.
@@ -544,58 +345,24 @@ The database layout (Firestore is Firebase's document database; a "collection" i
 
 ## 🧪 Testing
 
-### Run Unit Tests
+### Re-run the checks
 
-Checks each package's logic in isolation.
-
-```bash
-# Shared package tests
-cd packages/shared
-flutter test
-
-# Parent app tests
-cd ../parent_app
-flutter test
-
-# Child app tests
-cd ../child_app
-flutter test
-```
-
-### Run Integration Tests
+From the repo root, use the commands in [`BIOPSY_REPORT.md`](BIOPSY_REPORT.md):
 
 ```bash
-# Parent app integration tests
-cd packages/parent_app
-flutter test integration_test/
-
-# Child app integration tests
-cd ../child_app
-flutter test integration_test/
+# Java 21 (Android Studio's JBR); firebase-tools 15 needs Java 25, so pin 14
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+npx firebase-tools@14 emulators:exec --only firestore \
+  "npm --prefix firebase/test test && npm --prefix firebase/functions test"
+(cd packages/shared && flutter test); (cd packages/parent_app && flutter test)
+# Apps against local emulators:
+npx firebase-tools@14 emulators:start --only auth,firestore,functions
+flutter run --dart-define=USE_FIREBASE_EMULATOR=true   # in each app folder
 ```
 
-### Run Tests with Coverage
+Run the final `flutter run` command from `packages/parent_app` and `packages/child_app` in separate terminals while the emulators are running. On the Android emulator, the apps use `10.0.2.2` as the host; debug builds allow cleartext HTTP only to emulator hosts (`10.0.2.2`, `localhost`, `127.0.0.1`). Release builds do not include that exception.
 
-Runs the tests, builds an HTML report of which code they exercised and opens it.
-
-```bash
-flutter test --coverage
-genhtml coverage/lcov.info -o coverage/html
-open coverage/html/index.html
-```
-
-### Testing Strategy
-
-| Layer | Testing Approach |
-|-------|-----------------|
-| **Domain (Entities)** | Unit tests for business logic |
-| **Domain (Repositories)** | Mock-based unit tests |
-| **Data (Models)** | JSON serialization/deserialization tests |
-| **Data (Repositories)** | Integration tests with Firebase emulator |
-| **Data (Data Sources)** | Mock Firebase & Hive tests |
-| **Presentation (Providers)** | Riverpod provider override tests |
-| **Presentation (Widgets)** | Widget tests with golden files |
-| **End-to-End** | Integration tests on real devices |
+The report verified the rules and report tests, shared and parent Flutter tests, and the parent-to-child flow on an Android emulator. Release APKs were built but not launched; run release builds on a phone before shipping.
 
 ---
 
@@ -604,13 +371,8 @@ open coverage/html/index.html
 ### Building Release APKs
 
 ```bash
-# Parent App
-cd packages/parent_app
-flutter build apk --release --target-platform android-arm64
-
-# Child App
-cd ../child_app
-flutter build apk --release --target-platform android-arm64
+(cd packages/parent_app && flutter build apk --release --target-platform android-arm64)
+(cd packages/child_app && flutter build apk --release --target-platform android-arm64)
 ```
 
 The APKs will be generated at:
@@ -620,13 +382,8 @@ The APKs will be generated at:
 ### Building App Bundles (for Play Store)
 
 ```bash
-# Parent App
-cd packages/parent_app
-flutter build appbundle --release
-
-# Child App
-cd ../child_app
-flutter build appbundle --release
+(cd packages/parent_app && flutter build appbundle --release)
+(cd packages/child_app && flutter build appbundle --release)
 ```
 
 ### Sideloading APKs
@@ -649,36 +406,16 @@ flutter build appbundle --release
 
 ### Release Signing
 
-For production releases, create a keystore and configure signing:
+Both apps already read release signing from their own gitignored `android/key.properties`. Keep each upload keystore **outside the repo** and point to it with an absolute path. For example, create `packages/parent_app/android/key.properties` and `packages/child_app/android/key.properties` with the appropriate values:
 
-```bash
-# Generate a keystore
-keytool -genkey -v -keystore study-guardian.jks \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -alias study-guardian
+```properties
+storeFile=/absolute/path/to/upload-keystore.jks
+storePassword=your-store-password
+keyAlias=your-upload-key-alias
+keyPassword=your-key-password
 ```
 
-Add the signing configuration to `android/app/build.gradle.kts`:
-
-```kotlin
-android {
-    signingConfigs {
-        create("release") {
-            keyAlias = System.getenv("KEY_ALIAS") ?: "study-guardian"
-            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-            storeFile = file(
-                System.getenv("KEYSTORE_PATH") ?: "study-guardian.jks"
-            )
-            storePassword = System.getenv("STORE_PASSWORD") ?: ""
-        }
-    }
-    buildTypes {
-        release {
-            signingConfig = signingConfigs.getByName("release")
-        }
-    }
-}
-```
+When `key.properties` is absent, a release APK falls back to the debug key so it can build locally. That APK is not signed for distribution. Release APKs built with the maintainer's upload keys have not yet been launched on a phone; test one before shipping.
 
 ---
 
@@ -688,15 +425,15 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 
 ### Data Collection Principles
 
-- **Minimal Data Collection:** Only app usage statistics and study patterns are collected — no message content, browsing history, or personal communications are accessed
+- **Minimal Data Collection:** App usage summaries and device status are collected — no message content, browsing history, or personal communications are accessed
 - **On-Device Processing:** Usage categorization and study detection happen locally on the child's device before syncing summaries
-- **No Third-Party Sharing:** All data is stored exclusively in your Firebase project — no data is shared with third parties
+- **Firebase Storage:** Synced data is stored in your configured Firebase project; push notifications use Firebase Cloud Messaging
 - **Family-Scoped Access:** Only authenticated family members can access monitoring data
 
 ### Transparency
 
 - **Visible Monitoring:** The child app displays a persistent notification indicating that monitoring is active — there is no hidden surveillance
-- **Child Awareness:** The child can see their own usage data and study statistics within the child app
+- **Child Awareness:** The child app shows its study time, device status and sync status
 - **Open Source:** The complete source code is available for inspection
 
 ### Ethical Use Guidelines
@@ -713,12 +450,6 @@ StudyGuardian AI is designed with a **privacy-first philosophy**:
 > - ❌ **DON'T** use as a covert surveillance tool
 > - ❌ **DON'T** use to punish based on usage data
 > - ❌ **DON'T** collect data without the child's knowledge
-
-### Compliance
-
-- Designed with COPPA (Children's Online Privacy Protection Act) guidelines in mind
-- No personally identifiable information is transmitted to external services
-- All data can be deleted by removing the family from the Firebase project
 
 ---
 
@@ -761,10 +492,9 @@ Click a problem to see its cause and fix.
 **Cause:** Incorrect `google-services.json` or missing Firebase configuration.
 
 **Solution:**
-1. Verify `google-services.json` is in `android/app/` directory
-2. Re-run `flutterfire configure` in the affected app directory
-3. Ensure Firebase project has Firestore and Auth enabled
-4. Check that security rules are deployed: `firebase deploy --only firestore:rules`
+1. Verify each app's `android/app/google-services.json` has the correct project ID and its release and debug package names; replace the child placeholder
+2. Ensure Firestore is enabled, with Anonymous and Email/Password sign-in enabled in Auth
+3. Check that rules and indexes are deployed from the repo root: `firebase deploy --only firestore:rules,firestore:indexes`
 
 </details>
 
@@ -789,7 +519,7 @@ Click a problem to see its cause and fix.
 1. Ensure **POST_NOTIFICATIONS** permission is granted on Android 13+
 2. Check that the device has Google Play Services installed
 3. Verify FCM is enabled in the Firebase Console
-4. Check Firestore for the notification document — if it exists, the issue is on the receiving end
+4. Check Firestore for the notification document and Cloud Functions logs; push delivery has not yet been verified on a real device
 
 </details>
 

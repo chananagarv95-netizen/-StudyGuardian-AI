@@ -62,23 +62,39 @@ class SyncRepositoryImpl implements SyncRepository {
       AppLogger.i('SyncRepo', 'Starting full sync for device $deviceId');
       await _syncStatus(deviceId);
 
-      final today = DateTime.now();
-      final dateKey =
-          '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
-      final usageRepo = UsageRepositoryImpl(
-        platformService: _platformService,
-        firestoreService: _firestoreService,
-      );
-      final collected = await usageRepo.collectDailyUsage(deviceId, dateKey);
-      await usageRepo.syncUsageToFirestore(collected.usage);
-      await usageRepo.syncAnalyticsToFirestore(usageRepo.computeStudyAnalytics(
-        collected.usage,
-        appSwitchCount: collected.appSwitchCount,
-      ));
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      // First sync after midnight (or after days offline): finish the days
+      // since the last sync too, so their usage and reports are complete.
+      // Capped at a week; Android keeps usage events for roughly that long.
+      final last = device.lastSeen;
+      var day = DateTime(last.year, last.month, last.day);
+      final weekAgo = today.subtract(const Duration(days: 7));
+      if (day.isBefore(weekAgo)) day = weekAgo;
+      for (; day.isBefore(today); day = day.add(const Duration(days: 1))) {
+        await _syncDay(deviceId, _dateKey(day));
+      }
+      await _syncDay(deviceId, _dateKey(today));
       await _firestoreService.updateOnlineStatus(deviceId, true);
       AppLogger.i('SyncRepo', 'Full sync completed for device $deviceId');
     }
     return _effectiveMode(device);
+  }
+
+  String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _syncDay(String deviceId, String dateKey) async {
+    final usageRepo = UsageRepositoryImpl(
+      platformService: _platformService,
+      firestoreService: _firestoreService,
+    );
+    final collected = await usageRepo.collectDailyUsage(deviceId, dateKey);
+    await usageRepo.syncUsageToFirestore(collected.usage);
+    await usageRepo.syncAnalyticsToFirestore(usageRepo.computeStudyAnalytics(
+      collected.usage,
+      appSwitchCount: collected.appSwitchCount,
+    ));
   }
 
   /// The device record, or [DeviceUnpairedException] when the parent removed
@@ -86,7 +102,9 @@ class SyncRepositoryImpl implements SyncRepository {
   Future<DeviceModel> _loadDeviceOrThrowUnpaired(String deviceId) async {
     try {
       final device = await _firestoreService.getDevice(deviceId);
-      if (device == null) throw const DeviceUnpairedException();
+      if (device == null || device.unpaired) {
+        throw const DeviceUnpairedException();
+      }
       return device;
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') throw const DeviceUnpairedException();

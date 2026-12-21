@@ -108,7 +108,17 @@ class FirestoreService {
           await _db.collection('pairing_codes').doc(code.toUpperCase()).get();
       final familyId = codeDoc.data()?['familyId'] as String?;
       if (familyId == null) return null;
-      await addChildToFamily(familyId, childId);
+      // The joins/{uid} marker and the childIds update must be one write:
+      // the security rules accept the join only together with the marker,
+      // whose path proves this device knew the code.
+      final batch = _db.batch();
+      batch.set(codeDoc.reference.collection('joins').doc(childId), {
+        'joinedAt': FieldValue.serverTimestamp(),
+      });
+      batch.update(_db.collection('families').doc(familyId), {
+        'childIds': FieldValue.arrayUnion([childId]),
+      });
+      await batch.commit();
       return familyId;
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to join family by code', e, stackTrace);
@@ -137,7 +147,33 @@ class FirestoreService {
         .collection('devices')
         .where('familyId', isEqualTo: familyId)
         .snapshots()
-        .map((s) => s.docs.map(DeviceModel.fromFirestore).toList());
+        .map((s) => s.docs
+            .map(DeviceModel.fromFirestore)
+            .where((d) => !d.unpaired)
+            .toList());
+  }
+
+  /// Unpairs [device]: marks it unpaired (kept, so its history stays
+  /// readable to parents) and removes its child from the family, so that
+  /// child can no longer read family data or sync.
+  Future<void> unpairDevice(DeviceModel device) async {
+    final batch = _db.batch();
+    batch.update(_db.collection('devices').doc(device.id), {
+      'unpaired': true,
+      'isOnline': false,
+    });
+    batch.update(_db.collection('families').doc(device.familyId), {
+      'childIds': FieldValue.arrayRemove([device.userId]),
+    });
+    await batch.commit();
+  }
+
+  /// Removes an FCM token from the user's profile (on sign-out), so alerts
+  /// for this family stop reaching the device.
+  Future<void> removeFcmToken(String userId, String token) async {
+    await _db.collection('users').doc(userId).update({
+      'fcmTokens': FieldValue.arrayRemove([token]),
+    });
   }
 
   /// Stores an FCM registration token on the user's profile so Cloud
@@ -163,26 +199,6 @@ class FirestoreService {
       return FamilyModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get family $familyId',
-          e, stackTrace);
-      rethrow;
-    }
-  }
-
-  /// Finds a family by its unique [code] (pairing code).
-  ///
-  /// Returns `null` if no family with the given pairing code exists.
-  Future<FamilyModel?> getFamilyByPairingCode(String code) async {
-    try {
-      final query = await _db
-          .collection('families')
-          .where('pairingCode', isEqualTo: code)
-          .limit(1)
-          .get();
-
-      if (query.docs.isEmpty) return null;
-      return FamilyModel.fromFirestore(query.docs.first);
-    } catch (e, stackTrace) {
-      AppLogger.e('Firestore', 'Failed to get family by pairing code',
           e, stackTrace);
       rethrow;
     }

@@ -28,7 +28,7 @@ Legend: **FIXED**: defect corrected and verified by running it.
 | Shared utils | `flutter test` in packages/shared | 58/58 pass |
 | Parent widgets/logic | `flutter test` in packages/parent_app | 3/3 pass |
 | Static analysis | `flutter analyze` ×3 | 0 issues |
-| Builds | debug + release APKs, both apps | all build; release APKs signed with the debug key (`apksigner verify`). Release (R8-minified) builds were **not launched**: run once on a phone before shipping |
+| Builds | debug + release APKs, both apps | all build; release APKs signed with per-app upload keys (`apksigner verify`). Release (R8-minified) builds were **not launched**: run once on a phone before shipping |
 | End to end on emulator | parent register → pair → child join → sync → parent dashboard → sync mode → unpair → re-pair | **works**, details below |
 
 End-to-end observations (all seen on screen or in Firestore):
@@ -115,6 +115,27 @@ End-to-end observations (all seen on screen or in Firestore):
 | P17 | Release APK unsigned, missing proguard file | FIXED |
 | P18 | Debug builds couldn't reach the emulators (cleartext blocked) | FIXED: debug-only network security config |
 
+### Round 2: independent review (Codex, read-only) on 2026-12-21
+A second model reviewed the PR. Its findings were checked against the code; the real ones are fixed and covered by tests (rules test now 3 cases, functions test 3 cases; the new rules test **fails against the round-1 rules**, a control run).
+
+| # | Finding | Status |
+|---|---|---|
+| R1 | Knowing a family id was enough to join it (no proof of the code) | FIXED: join must write `pairing_codes/{code}/joins/{uid}` in the same batch |
+| R2 | A child could read siblings' devices, usage, status and reports | FIXED: monitoring data readable by parents and the owning child only |
+| R3 | Unpair deleted the device but left the child in the family; history became unreadable; a child could delete its own device | FIXED: unpair marks `unpaired` and removes the child from `childIds`; only parents delete |
+| R4 | A (future) second parent could remove the primary | FIXED: only the primary parent administers the family |
+| R5 | Push alerts kept reaching a phone after the parent signed out; duplicate refresh listeners | FIXED (code): token removed + listener cancelled on sign-out |
+| R6 | A day was never completed if the child synced it after midnight | FIXED (code): first sync of a day also finishes the days since the last sync (≤ 7); the report job refreshes the previous day |
+| R7 | An app already open when the counting window starts counted as 0 | FIXED (code, by Codex; reviewed): 12 h lookback + day-rollover event, time clipped to the window |
+| R8 | A child could override the parent's sync mode | FIXED |
+| R9 | A child could read, forge or clear parent alerts | FIXED: alerts are parent-only; a child may post only its own permission-revoked alert |
+| R10 | Report days follow `REPORT_TIMEZONE` (Asia/Kolkata), devices use local time | Known limit (see below) |
+| R11 | Retried triggers could duplicate alerts and pushes | FIXED: event-derived ids + `create()` |
+| R12 | Two instances of the same screen open at once can cut a session | Known limit: Android exposes no public instance id |
+| R13 | `getFamilyByPairingCode` would be denied by the rules | FIXED: unused method removed |
+
+Also in round 2: release builds now sign with per-app **upload keys** (outside the repo); the family is named after the parent's profile name.
+
 ---
 
 ## Not verified / known limits
@@ -123,13 +144,14 @@ End-to-end observations (all seen on screen or in Firestore):
 - **Live mode** can only sync every few minutes while the child app is open; Android's WorkManager minimum in the background is 15 min.
 - **Google sign-in, biometrics, QR scanning**: need a real device and SHA-1/OAuth setup; not exercised.
 - **Unused code left in place**: the 6 parent repository classes in `parent_app/lib/data/repositories/`, the parent-role system (no UI to invite a second parent), and `CategoryBreakdownScreen` (route exists, no link).
-- Family name shows "My Family" right after registering (display name not yet in the auth session). Cosmetic.
+- Report days use `REPORT_TIMEZONE = "Asia/Kolkata"`; families in other time zones get reports cut on India's calendar day.
+- Two windows of the same activity open at once can cut a usage session short (no public instance id on Android).
 
 ## What you need to do in the Firebase console
 1. **Register the child app** (`com.studyguardian.child` and `com.studyguardian.child.debug`) in project `studyguardian-ai-e52e5` and replace `packages/child_app/android/app/google-services.json`. The current file is a placeholder.
 2. Enable **Anonymous** and **Email/Password** sign-in (Authentication → Sign-in method).
 3. Deploy: `firebase deploy --only firestore:rules,firestore:indexes,functions` (the Blaze plan is required for functions).
-4. Before Play release: create a release keystore (both apps are currently signed with the debug key).
+4. **Back up `~/.studyguardian-keys/`** (upload keystores + passwords). Losing it means you cannot publish updates to apps signed with it.
 
 ## How to re-run the checks
 ```bash

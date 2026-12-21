@@ -118,7 +118,8 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             return mapOf("apps" to emptyList<Any>(), "unlockCount" to 0, "appSwitchCount" to 0)
         }
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val events = usm.queryEvents(start, end)
+        // Replay earlier events to recover the activity already foreground at start.
+        val events = usm.queryEvents(maxOf(0L, start - 12 * 60 * 60_000L), end)
         val ev = UsageEvents.Event()
         val ignored = ignoredPackages()
 
@@ -133,12 +134,13 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         var sessionStart = 0L           // when its session began (stretches merged)
         var lastPkg: String? = null     // last package that was in the foreground
         var lastPauseAt = 0L
-        var sawEvent = false
 
         fun close(at: Long) {
             val p = curPkg ?: return
-            totalMs[p] = (totalMs[p] ?: 0L) + (at - curStart)
-            longestMs[p] = maxOf(longestMs[p] ?: 0L, at - sessionStart)
+            val clippedEnd = minOf(at, end)
+            totalMs[p] = (totalMs[p] ?: 0L) + maxOf(0L, clippedEnd - maxOf(curStart, start))
+            longestMs[p] = maxOf(longestMs[p] ?: 0L,
+                maxOf(0L, clippedEnd - maxOf(sessionStart, start)))
             lastPkg = p
             lastPauseAt = at
             curPkg = null
@@ -148,19 +150,21 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
             val t = ev.timeStamp
-            val pkg = ev.packageName ?: continue
             when (ev.eventType) {
                 // ACTIVITY_RESUMED (== MOVE_TO_FOREGROUND on older APIs)
                 1 -> {
-                    if (isIgnored(pkg, ignored)) { close(t); sawEvent = true; continue }
+                    val pkg = ev.packageName ?: continue
+                    if (isIgnored(pkg, ignored)) { close(t); continue }
                     if (curPkg == pkg) { curClass = ev.className; continue }
                     close(t)
                     // Switching activities inside one app pauses then resumes
                     // within a moment: treat that as the same session.
                     val sameSession = lastPkg == pkg && t - lastPauseAt < 2000
                     if (!sameSession) {
-                        opens[pkg] = (opens[pkg] ?: 0) + 1
-                        if (lastPkg != null && lastPkg != pkg) switches++
+                        if (t >= start) {
+                            opens[pkg] = (opens[pkg] ?: 0) + 1
+                            if (lastPkg != null && lastPkg != pkg) switches++
+                        }
                         sessionStart = t
                     }
                     curPkg = pkg
@@ -173,20 +177,28 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 // the session (Chrome launcher -> first-run lost 74 s this way).
                 // ACTIVITY_STOPPED is ignored; it always follows a PAUSED.
                 2 -> {
+                    val pkg = ev.packageName ?: continue
+                    // UsageEvents.Event has no public activity-instance ID, even on API 29+.
                     if (curPkg == pkg && (curClass == null || curClass == ev.className)) {
                         close(t)
-                    } else if (!sawEvent && curPkg == null && !isIgnored(pkg, ignored)) {
-                        // App was already open when the window started.
-                        curPkg = pkg; curStart = start; sessionStart = start
-                        close(t)
                     }
+                }
+                // END_OF_DAY (3) is only a rollover marker; continuation (4)
+                // carries the foreground package when its resume predates the lookback.
+                4 -> {
+                    val pkg = ev.packageName ?: continue
+                    if (isIgnored(pkg, ignored) || curPkg == pkg) continue
+                    close(t)
+                    curPkg = pkg
+                    curClass = ev.className
+                    curStart = t
+                    sessionStart = t
                 }
                 // SCREEN_NON_INTERACTIVE: screen off ends the session
                 16 -> close(t)
                 // KEYGUARD_HIDDEN (API 28+): the device was unlocked
-                18 -> unlocks++
+                18 -> if (t >= start) unlocks++
             }
-            sawEvent = true
         }
         close(minOf(end, System.currentTimeMillis()))
 

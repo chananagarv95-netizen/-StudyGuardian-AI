@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/di/providers.dart';
+import '../../../core/services/push_service.dart';
 import '../../widgets/glass_card.dart';
 
 /// Settings screen for managing profile, theme, and app preferences.
@@ -246,6 +247,12 @@ class SettingsScreen extends ConsumerWidget {
     );
 
     if (confirm == true) {
+      final uid = ref.read(authStateProvider).valueOrNull?.uid;
+      if (uid != null) {
+        // Must run while still signed in (the rules only let the owner edit
+        // their profile).
+        await PushService.unregisterForUser(uid, ref.read(firestoreServiceProvider));
+      }
       await ref.read(authServiceProvider).signOut();
       ref.read(appUnlockedProvider.notifier).state = false;
       ref.read(selectedDeviceIdProvider.notifier).state = null;

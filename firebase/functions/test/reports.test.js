@@ -41,3 +41,12 @@ test("daily + weekly reports aggregate synced data", async () => {
   const notes = await db.collection("notifications").where("familyId", "==", "f1").get();
   assert.ok(notes.docs.some((d) => d.data().type === "dailyReportReady"));
 });
+
+test("re-running the job does not duplicate alerts; unpaired devices are skipped", async () => {
+  await db.doc("devices/d2").set({familyId: "f1", userId: "c2", deviceName: "Old", unpaired: true});
+  await db.doc("study_analytics/d2_2026-12-20").set({deviceId: "d2", date: "2026-12-20", studyScore: 9});
+  await fns.generateReportsFor("2026-12-21"); // second run for the same day
+  const notes = await db.collection("notifications").where("familyId", "==", "f1").get();
+  assert.strictEqual(notes.docs.filter((d) => d.data().type === "dailyReportReady").length, 1);
+  assert.strictEqual((await db.doc("reports/d2_daily_2026-12-20").get()).exists, false);
+});

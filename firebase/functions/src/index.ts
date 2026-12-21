@@ -44,8 +44,11 @@ interface Alert {
  * it to every token in the parents' `fcmTokens`. Tokens FCM reports as dead
  * are removed so they are not retried forever.
  */
-export async function notifyParents(alert: Alert): Promise<void> {
-  await db.collection("notifications").add({
+export async function notifyParents(alert: Alert, id: string): Promise<void> {
+  // Firestore triggers are delivered at least once: a deterministic id plus
+  // create() makes a retried event a no-op instead of a second alert/push.
+  try {
+    await db.collection("notifications").doc(id).create({
     familyId: alert.familyId,
     type: alert.type,
     title: alert.title,
@@ -54,7 +57,11 @@ export async function notifyParents(alert: Alert): Promise<void> {
     deviceName: alert.deviceName ?? "",
     timestamp: Timestamp.now(),
     read: false,
-  });
+    });
+  } catch (e) {
+    if ((e as {code?: number}).code === 6) return; // ALREADY_EXISTS: retry
+    throw e;
+  }
 
   const family = (await db.collection("families").doc(alert.familyId).get()).data();
   const parentIds: string[] = family?.parentIds ?? [];
@@ -85,7 +92,7 @@ export async function notifyParents(alert: Alert): Promise<void> {
 async function deviceInfo(deviceId: string):
     Promise<{familyId: string; deviceName: string} | null> {
   const d = (await db.collection("devices").doc(deviceId).get()).data();
-  if (!d?.familyId) return null;
+  if (!d?.familyId || d.unpaired) return null;
   return {familyId: d.familyId, deviceName: d.deviceName ?? "Child device"};
 }
 
@@ -106,7 +113,7 @@ export const onNewDeviceRegistered = onDocumentCreated(
       body: `${name} has joined your family and will start syncing.`,
       deviceId: event.params.deviceId,
       deviceName: d.deviceName,
-    });
+    }, event.id);
   }
 );
 
@@ -133,7 +140,7 @@ export const onHighDistractionAlert = onDocumentWritten(
       body: `Distraction score on ${dev.deviceName} reached ${now}/100. Consider checking in.`,
       deviceId: after.deviceId,
       deviceName: dev.deviceName,
-    });
+    }, event.id);
   }
 );
 
@@ -160,7 +167,7 @@ export const onLowBattery = onDocumentWritten(
       body: `${dev.deviceName} is at ${now}% and not charging.`,
       deviceId: event.params.deviceId,
       deviceName: dev.deviceName,
-    });
+    }, event.id);
   }
 );
 
@@ -271,9 +278,12 @@ export async function generateReportsFor(today: string): Promise<number> {
   const devices = await db.collection("devices").get();
   const familiesNotified = new Set<string>();
   for (const dev of devices.docs) {
-    const {familyId} = dev.data();
-    if (!familyId) continue;
+    const {familyId, unpaired} = dev.data();
+    if (!familyId || unpaired) continue;
     const ok = await buildReport(dev.id, familyId, "daily", yesterday, yesterday);
+    // Refresh the day before too: a device that was offline at midnight
+    // syncs the rest of that day later (no new notification for it).
+    await buildReport(dev.id, familyId, "daily", shiftKey(yesterday, -1), shiftKey(yesterday, -1));
     if (isMonday) await buildReport(dev.id, familyId, "weekly", shiftKey(today, -7), yesterday);
     if (isFirst) await buildReport(dev.id, familyId, "monthly", monthStart, yesterday);
     if (ok) {
@@ -287,7 +297,7 @@ export async function generateReportsFor(today: string): Promise<number> {
       type: "dailyReportReady",
       title: "Daily report ready",
       body: `The report for ${yesterday} is ready to view.`,
-    });
+    }, `report_${familyId}_${yesterday}`);
   }
   logger.info(`Generated ${made} daily report(s) for ${yesterday}`);
   return made;

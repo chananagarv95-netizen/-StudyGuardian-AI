@@ -47,6 +47,11 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
       }
 
       final firestoreService = ref.read(firestoreServiceProvider);
+      // The Firestore profile has the name typed at registration; the auth
+      // session's displayName can still be empty right after sign-up.
+      final profileName = (await ref.read(currentUserProvider.future))?.displayName;
+      final ownerName = [profileName, user.displayName]
+          .firstWhere((n) => n != null && n.trim().isNotEmpty, orElse: () => null);
       final familyId = const Uuid().v4();
       // A code collision makes the pairing_codes write fail (codes are never
       // overwritten), so retry with a fresh code.
@@ -55,7 +60,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
         try {
           await firestoreService.createFamily(FamilyModel(
             id: familyId,
-            name: '${user.displayName?.isNotEmpty == true ? user.displayName : 'My'} Family',
+            name: ownerName == null ? 'My Family' : "$ownerName's Family",
             pairingCode: code,
             createdAt: DateTime.now(),
             parentIds: [user.uid],

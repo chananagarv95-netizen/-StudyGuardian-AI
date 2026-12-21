@@ -40,6 +40,10 @@ class DeviceModel {
   /// Whether the device is currently online and reporting.
   final bool isOnline;
 
+  /// Set by a parent when the device is unpaired. The record is kept so the
+  /// parent can still read its history; the child stops syncing.
+  final bool unpaired;
+
   /// Firebase Cloud Messaging token for push notifications to this device.
   final String? fcmToken;
 
@@ -65,6 +69,7 @@ class DeviceModel {
     required this.role,
     required this.lastSeen,
     this.isOnline = false,
+    this.unpaired = false,
     this.fcmToken,
     required this.createdAt,
     this.performanceMode = PerformanceMode.balanced,
@@ -94,6 +99,7 @@ class DeviceModel {
       lastSeen:
           (data['lastSeen'] as Timestamp?)?.toDate() ?? DateTime.now(),
       isOnline: data['isOnline'] as bool? ?? false,
+      unpaired: data['unpaired'] as bool? ?? false,
       fcmToken: data['fcmToken'] as String?,
       createdAt:
           (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
@@ -117,6 +123,7 @@ class DeviceModel {
       'role': role,
       'lastSeen': Timestamp.fromDate(lastSeen),
       'isOnline': isOnline,
+      'unpaired': unpaired,
       'fcmToken': fcmToken,
       'createdAt': Timestamp.fromDate(createdAt),
       'performanceMode': performanceMode.name,
@@ -142,6 +149,7 @@ class DeviceModel {
           ? DateTime.parse(json['lastSeen'] as String)
           : DateTime.now(),
       isOnline: json['isOnline'] as bool? ?? false,
+      unpaired: json['unpaired'] as bool? ?? false,
       fcmToken: json['fcmToken'] as String?,
       createdAt: json['createdAt'] != null
           ? DateTime.parse(json['createdAt'] as String)
@@ -168,6 +176,7 @@ class DeviceModel {
       'role': role,
       'lastSeen': lastSeen.toIso8601String(),
       'isOnline': isOnline,
+      'unpaired': unpaired,
       'fcmToken': fcmToken,
       'createdAt': createdAt.toIso8601String(),
       'performanceMode': performanceMode.name,
@@ -188,6 +197,7 @@ class DeviceModel {
     String? role,
     DateTime? lastSeen,
     bool? isOnline,
+    bool? unpaired,
     String? fcmToken,
     DateTime? createdAt,
     PerformanceMode? performanceMode,
@@ -205,6 +215,7 @@ class DeviceModel {
       role: role ?? this.role,
       lastSeen: lastSeen ?? this.lastSeen,
       isOnline: isOnline ?? this.isOnline,
+      unpaired: unpaired ?? this.unpaired,
       fcmToken: fcmToken ?? this.fcmToken,
       createdAt: createdAt ?? this.createdAt,
       performanceMode: performanceMode ?? this.performanceMode,

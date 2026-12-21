@@ -32,18 +32,30 @@ service cloud.firestore {
         request.auth.uid in get(familyDoc(familyId)).data.parentIds;
     }
 
-    function ownsDevice(deviceId) {
-      return signedIn() && exists(deviceDoc(deviceId)) &&
-        get(deviceDoc(deviceId)).data.userId == request.auth.uid;
+    function deviceData(deviceId) {
+      return get(deviceDoc(deviceId)).data;
     }
 
-    function canSeeDevice(deviceId) {
-      return exists(deviceDoc(deviceId)) &&
-        isMemberOf(get(deviceDoc(deviceId)).data.familyId);
+    // The child that owns this device, while it is still paired and still in
+    // the family (an unpaired child keeps its uid but loses both).
+    function ownsActiveDevice(deviceId) {
+      return signedIn() && exists(deviceDoc(deviceId)) &&
+        deviceData(deviceId).userId == request.auth.uid &&
+        deviceData(deviceId).get('unpaired', false) == false &&
+        isMemberOf(deviceData(deviceId).familyId);
+    }
+
+    // Monitoring data is readable by the family's parents and by the child
+    // whose device it is, never by sibling devices. History stays readable
+    // to parents after unpairing because the device record is kept.
+    function canReadDeviceData(deviceId) {
+      return signedIn() && exists(deviceDoc(deviceId)) && (
+        isParentOf(deviceData(deviceId).familyId) ||
+        deviceData(deviceId).userId == request.auth.uid);
     }
 
     function unchanged(field) {
-      return request.resource.data[field] == resource.data[field];
+      return request.resource.data.get(field, null) == resource.data.get(field, null);
     }
 
     function onlyChanges(fields) {
@@ -71,15 +83,18 @@ service cloud.firestore {
         request.resource.data.parentIds == [request.auth.uid] &&
         request.resource.data.childIds == [];
 
-      // Parents may edit the family; the primary parent and creation date
-      // never change.
-      allow update: if (isParentOf(familyId) &&
+      // Only the primary parent administers the family (a second parent,
+      // once that feature exists, must not be able to remove the primary).
+      allow update: if (signedIn() &&
+          request.auth.uid == resource.data.primaryParentId &&
           unchanged('primaryParentId') && unchanged('createdAt'))
-        // A child that looked the family up through its pairing code may
-        // add exactly itself to childIds and nothing else.
+        // A device may add exactly itself to childIds, and only in the same
+        // write that records it under the family's pairing code: knowing the
+        // family id alone is not enough, it must know the code.
         || (signedIn() && onlyChanges(['childIds']) &&
           request.resource.data.childIds.toSet() ==
-            resource.data.childIds.toSet().union([request.auth.uid].toSet()));
+            resource.data.childIds.toSet().union([request.auth.uid].toSet()) &&
+          existsAfter(/databases/$(database)/documents/pairing_codes/$(resource.data.pairingCode)/joins/$(request.auth.uid)));
 
       allow delete: if false;
     }
@@ -94,53 +109,68 @@ service cloud.firestore {
           == request.auth.uid;
       allow update: if false;
       allow delete: if isParentOf(resource.data.familyId);
+
+      // joins/{uid}: written by a joining device in the same batch as its
+      // childIds update; its path proves the device knew the code.
+      match /joins/{uid} {
+        allow create: if signedIn() && request.auth.uid == uid &&
+          exists(/databases/$(database)/documents/pairing_codes/$(code));
+        allow read, update, delete: if false;
+      }
     }
 
     // ── devices/{deviceId} ───────────────────────────────────────────────
     match /devices/{deviceId} {
-      allow read: if isMemberOf(resource.data.familyId);
+      allow read: if signedIn() && (isParentOf(resource.data.familyId) ||
+        resource.data.userId == request.auth.uid);
 
       allow create: if signedIn() &&
         request.resource.data.userId == request.auth.uid &&
+        request.resource.data.get('unpaired', false) == false &&
         isMemberOf(request.resource.data.familyId);
 
-      // The child device keeps its own record current; a parent may change
-      // the sync mode only.
+      // The paired child keeps its own record current but cannot touch the
+      // parent's controls; the primary parent may change the sync mode or
+      // unpair the device.
       allow update: if (signedIn() && resource.data.userId == request.auth.uid &&
-          unchanged('userId') && unchanged('familyId') && unchanged('createdAt'))
+          resource.data.get('unpaired', false) == false &&
+          unchanged('userId') && unchanged('familyId') && unchanged('createdAt') &&
+          unchanged('performanceMode') && unchanged('liveModeExpiresAt') &&
+          unchanged('unpaired'))
         || (isParentOf(resource.data.familyId) &&
-          onlyChanges(['performanceMode', 'liveModeExpiresAt']));
+          onlyChanges(['performanceMode', 'liveModeExpiresAt', 'unpaired', 'isOnline']));
 
-      allow delete: if signedIn() && (resource.data.userId == request.auth.uid ||
-        isParentOf(resource.data.familyId));
+      // Unpairing keeps the record (so parents keep the history); only a
+      // parent may delete one outright.
+      allow delete: if isParentOf(resource.data.familyId);
     }
 
     // ── device_status/{deviceId} ─────────────────────────────────────────
     match /device_status/{deviceId} {
-      allow read: if canSeeDevice(deviceId);
-      allow create, update: if ownsDevice(deviceId) &&
+      allow read: if canReadDeviceData(deviceId);
+      allow create, update: if ownsActiveDevice(deviceId) &&
         request.resource.data.deviceId == deviceId;
       allow delete: if false;
     }
 
     // ── daily_usage/{deviceId_date} and study_analytics/{deviceId_date} ──
     match /daily_usage/{docId} {
-      allow read: if canSeeDevice(resource.data.deviceId);
-      allow create, update: if ownsDevice(request.resource.data.deviceId) &&
+      allow read: if canReadDeviceData(resource.data.deviceId);
+      allow create, update: if ownsActiveDevice(request.resource.data.deviceId) &&
         docId == request.resource.data.deviceId + '_' + request.resource.data.date;
       allow delete: if false;
     }
 
     match /study_analytics/{docId} {
-      allow read: if canSeeDevice(resource.data.deviceId);
-      allow create, update: if ownsDevice(request.resource.data.deviceId) &&
+      allow read: if canReadDeviceData(resource.data.deviceId);
+      allow create, update: if ownsActiveDevice(request.resource.data.deviceId) &&
         docId == request.resource.data.deviceId + '_' + request.resource.data.date;
       allow delete: if false;
     }
 
     // ── reports/{reportId} — written only by Cloud Functions ─────────────
     match /reports/{reportId} {
-      allow read: if canSeeDevice(resource.data.deviceId);
+      allow read: if canReadDeviceData(resource.data.deviceId);
       allow create, update: if false;
       allow delete: if exists(deviceDoc(resource.data.deviceId)) &&
         isParentOf(get(deviceDoc(resource.data.deviceId)).data.familyId);
@@ -148,10 +178,14 @@ service cloud.firestore {
 
     // ── notifications/{notificationId} ───────────────────────────────────
     match /notifications/{notificationId} {
-      allow read: if isMemberOf(resource.data.familyId);
-      allow create: if isMemberOf(request.resource.data.familyId) &&
-        request.resource.data.read == false;
-      allow update: if isMemberOf(resource.data.familyId) &&
+      // Alerts are for parents. Cloud Functions write most of them; a child
+      // device may only report its own revoked permission.
+      allow read: if isParentOf(resource.data.familyId);
+      allow create: if request.resource.data.type == 'permissionRevoked' &&
+        request.resource.data.read == false &&
+        ownsActiveDevice(request.resource.data.deviceId) &&
+        deviceData(request.resource.data.deviceId).familyId == request.resource.data.familyId;
+      allow update: if isParentOf(resource.data.familyId) &&
         onlyChanges(['read']) && request.resource.data.read == true;
       allow delete: if isParentOf(resource.data.familyId);
     }

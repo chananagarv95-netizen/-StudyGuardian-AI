@@ -9,7 +9,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, getDocs, collection, query, where,
-  orderBy, limit, writeBatch, arrayUnion, Timestamp, deleteDoc,
+  orderBy, limit, writeBatch, arrayUnion, arrayRemove, Timestamp, deleteDoc,
 } from 'firebase/firestore';
 
 let env;
@@ -40,15 +40,20 @@ test('full pairing and sync flow is allowed', async () => {
 
   await assertSucceeds(setDoc(doc(c, 'users', C), {email: '', displayName: 'Child', role: 'child', createdAt: Timestamp.now(), fcmTokens: []}));
   const code = await assertSucceeds(getDoc(doc(c, 'pairing_codes', CODE)));
-  await assertSucceeds(updateDoc(doc(c, 'families', code.data().familyId), {childIds: arrayUnion(C)}));
+  const join = writeBatch(c);
+  join.set(doc(c, 'pairing_codes', CODE, 'joins', C), {at: Timestamp.now()});
+  join.update(doc(c, 'families', code.data().familyId), {childIds: arrayUnion(C)});
+  await assertSucceeds(join.commit());
   await assertSucceeds(getDocs(query(collection(c, 'families'), where('childIds', 'array-contains', C))));
 
-  await assertSucceeds(setDoc(doc(c, 'devices', DEV), {userId: C, familyId: FAM, deviceName: 'Tab', createdAt: Timestamp.now(), isOnline: true}));
+  await assertSucceeds(setDoc(doc(c, 'devices', DEV), {userId: C, familyId: FAM, deviceName: 'Tab', createdAt: Timestamp.now(), isOnline: true, performanceMode: 'balanced', liveModeExpiresAt: null, unpaired: false}));
   await assertSucceeds(updateDoc(doc(c, 'devices', DEV), {isOnline: true, lastSeen: Timestamp.now()}));
   await assertSucceeds(setDoc(doc(c, 'device_status', DEV), {deviceId: DEV, battery: 80}));
   await assertSucceeds(setDoc(doc(c, 'daily_usage', `${DEV}_${DATE}`), {deviceId: DEV, date: DATE, totalScreenTime: 42}));
   await assertSucceeds(setDoc(doc(c, 'study_analytics', `${DEV}_${DATE}`), {deviceId: DEV, date: DATE, studyScore: 50}));
-  await assertSucceeds(setDoc(doc(c, 'notifications', 'n1'), {familyId: FAM, type: 'permissionRevoked', title: 't', body: 'b', timestamp: Timestamp.now(), read: false}));
+  await assertSucceeds(setDoc(doc(c, 'notifications', 'n1'), {familyId: FAM, type: 'permissionRevoked', deviceId: DEV, title: 't', body: 'b', timestamp: Timestamp.now(), read: false}));
+  await assertSucceeds(getDoc(doc(c, 'devices', DEV)));
+  await assertSucceeds(getDoc(doc(c, 'daily_usage', `${DEV}_${DATE}`)));
 
   // Parent side reads, exactly as the parent app queries them.
   await assertSucceeds(getDocs(query(collection(p, 'devices'), where('familyId', '==', FAM))));
@@ -88,4 +93,40 @@ test('blocked: strangers, code listing, hijacking, forged writes', async () => {
   // A stranger cannot create a pairing code that points at someone's family.
   await assertFails(setDoc(doc(x, 'pairing_codes', 'ZZZ999'), {familyId: FAM}));
   await assertFails(deleteDoc(doc(c, 'notifications', 'n1')));
+});
+
+test('review fixes: code proof, siblings, sync mode, alerts, unpair', async () => {
+  const p = db(P), c = db(C), s2 = db('siblingUid'), x = db(X);
+  // Knowing the family id is not enough: a join without the code marker fails.
+  await assertFails(updateDoc(doc(x, 'families', FAM), {childIds: arrayUnion(X)}));
+  // A second child joins properly and gets its own device.
+  const j = writeBatch(s2);
+  j.set(doc(s2, 'pairing_codes', CODE, 'joins', 'siblingUid'), {at: Timestamp.now()});
+  j.update(doc(s2, 'families', FAM), {childIds: arrayUnion('siblingUid')});
+  await assertSucceeds(j.commit());
+  // Siblings cannot see each other's device or data.
+  await assertFails(getDoc(doc(s2, 'devices', DEV)));
+  await assertFails(getDoc(doc(s2, 'daily_usage', `${DEV}_${DATE}`)));
+  await assertFails(getDoc(doc(s2, 'device_status', DEV)));
+  await assertFails(getDocs(query(collection(s2, 'devices'), where('familyId', '==', FAM))));
+  // The child cannot override the parent's controls or unpair/delete itself.
+  await assertFails(updateDoc(doc(c, 'devices', DEV), {performanceMode: 'eco'}));
+  await assertFails(updateDoc(doc(c, 'devices', DEV), {liveModeExpiresAt: Timestamp.now()}));
+  await assertFails(deleteDoc(doc(c, 'devices', DEV)));
+  // Children cannot read alerts, forge other alert types, or clear them.
+  await assertFails(getDocs(query(collection(c, 'notifications'), where('familyId', '==', FAM))));
+  await assertFails(setDoc(doc(c, 'notifications', 'fake'), {familyId: FAM, type: 'dailyReportReady', deviceId: DEV, title: 't', body: 'b', timestamp: Timestamp.now(), read: false}));
+  await assertFails(setDoc(doc(s2, 'notifications', 'fake2'), {familyId: FAM, type: 'permissionRevoked', deviceId: DEV, title: 't', body: 'b', timestamp: Timestamp.now(), read: false}));
+  await assertFails(updateDoc(doc(c, 'notifications', 'n1'), {read: true}));
+  // Parent unpairs: device kept (history), child removed from the family.
+  const u = writeBatch(p);
+  u.update(doc(p, 'devices', DEV), {unpaired: true, isOnline: false});
+  u.update(doc(p, 'families', FAM), {childIds: arrayRemove(C)});
+  await assertSucceeds(u.commit());
+  await assertSucceeds(getDoc(doc(p, 'daily_usage', `${DEV}_${DATE}`)));
+  await assertSucceeds(getDoc(doc(c, 'devices', DEV)));   // child can see it was unpaired
+  await assertFails(setDoc(doc(c, 'daily_usage', `${DEV}_${DATE}`), {deviceId: DEV, date: DATE, totalScreenTime: 1}));
+  await assertFails(setDoc(doc(c, 'device_status', DEV), {deviceId: DEV, battery: 1}));
+  await assertFails(setDoc(doc(c, 'devices', 'dev-again'), {userId: C, familyId: FAM, deviceName: 'x', createdAt: Timestamp.now()}));
+  await assertFails(getDoc(doc(c, 'families', FAM)));
 });
