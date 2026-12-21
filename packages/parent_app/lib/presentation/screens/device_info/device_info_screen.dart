@@ -148,6 +148,10 @@ class DeviceInfoScreen extends ConsumerWidget {
       // Keeps the record (history stays readable) and removes the child from
       // the family, which revokes its access.
       await ref.read(firestoreServiceProvider).unpairDevice(device);
+      // Don't stay on the now-archived device: fall back to a live one.
+      if (ref.read(selectedDeviceIdProvider) == device.id) {
+        ref.read(selectedDeviceIdProvider.notifier).state = null;
+      }
       if (context.mounted) context.pop();
     } catch (e) {
       if (context.mounted) {

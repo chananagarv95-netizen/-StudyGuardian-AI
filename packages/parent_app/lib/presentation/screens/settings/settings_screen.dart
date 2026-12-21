@@ -81,6 +81,9 @@ class SettingsScreen extends ConsumerWidget {
                     leading: const Icon(Icons.palette_outlined, color: Color(0xFF6366F1)),
                     title: const Text('Theme'),
                     trailing: SegmentedButton<ThemeMode>(
+                      // The check mark widened the control so much that
+                      // the "Theme" title wrapped onto two lines.
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode, size: 18)),
                         ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto, size: 18)),

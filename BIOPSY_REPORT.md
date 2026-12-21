@@ -171,12 +171,19 @@ A stronger-model review reproduced remaining gaps in revocation, isolation and r
 | 28 | Unpaired devices' history was unreachable | FIXED (code): "Archived devices", read-only |
 | — | Date keys relied on `en-CA` locale formatting | FIXED: explicit parts (tested at the year boundary) |
 
-**Not re-run after round 3:** the end-to-end emulator walkthrough (disk too full to boot the emulator). Everything above is covered by the rules/functions tests, analysis, release builds, or code review only, as marked.
+**End-to-end re-run after round 3 (2026-12-21, emulator + local Firebase):** parent registers → family "Asha Sharma's Family" with code → child joins with the code typed in lowercase → Usage Access → Home, first sync (status, usage, analytics, `lastCollectedDate`) → parent dashboard live → **real push notification delivered** ("New device paired", via FCM, `1 sent, 0 failed`) → parent unpairs: code rotated, child removed, device kept as archived → reopened child detects it, stops its service, returns to Join Family → **old code rejected** ("No family uses that code") → **same child re-pairs with the new code** and syncs again → parent device list shows the live device and the archived one. No permission errors from either app in the logs.
+
+Found on screen in that run and fixed afterwards (code + build only; the emulator could not be restarted for a visual re-check because of disk space): unpairing left the parent's selection on the archived device; the "Add Device" button was squeezed into a circle (theme forced `CircleBorder`); the "Theme" label wrapped onto two lines.
+
+### Production Firebase (2026-12-21)
+- Child apps registered (`com.studyguardian.child`, `.debug`); the real `google-services.json` replaced the placeholder (gitignored).
+- Firestore database created in **asia-south1 (Mumbai)**. (A first deploy auto-created it in `nam5`; that empty database was deleted and recreated in Mumbai.)
+- Round-3 rules and indexes deployed. Cloud Functions are **not** deployed (needs the Blaze plan).
 
 ---
 
 ## Not verified / known limits
-- **Push delivery** (FCM → phone): functions run and tokens are saved, but sending needs the deployed functions with real credentials.
+- **Push delivery** is verified on the emulator through real FCM (local functions + your Firebase login); deployed functions still need the Blaze plan.
 - **Scheduled reports in production**: builder tested on seeded data; the cron trigger itself is not run locally. Report day boundaries use `REPORT_TIMEZONE = "Asia/Kolkata"`.
 - **Live mode** can only sync every few minutes while the child app is open; Android's WorkManager minimum in the background is 15 min.
 - **Google sign-in, biometrics, QR scanning**: need a real device and SHA-1/OAuth setup; not exercised.
@@ -184,11 +191,11 @@ A stronger-model review reproduced remaining gaps in revocation, isolation and r
 - Report days use `REPORT_TIMEZONE = "Asia/Kolkata"`; families in other time zones get reports cut on India's calendar day.
 - Two windows of the same activity open at once can cut a usage session short (no public instance id on Android).
 
-## What you need to do in the Firebase console
-1. **Register the child app** (`com.studyguardian.child` and `com.studyguardian.child.debug`) in project `studyguardian-ai-e52e5` and replace `packages/child_app/android/app/google-services.json`. The current file is a placeholder.
-2. Enable **Anonymous** and **Email/Password** sign-in (Authentication → Sign-in method).
-3. Deploy: `firebase deploy --only firestore:rules,firestore:indexes,functions` (the Blaze plan is required for functions).
-4. **Back up `~/.studyguardian-keys/`** (upload keystores + passwords). Losing it means you cannot publish updates to apps signed with it.
+## What's left in Firebase
+1. ~~Register the child app~~ done; ~~create Firestore~~ done (Mumbai); ~~deploy rules + indexes~~ done.
+2. Turn on **Anonymous** and **Email/Password** in Authentication → Sign-in method (not possible from the CLI).
+3. Cloud Functions (push alerts, reports) need the **Blaze** plan, then `firebase deploy --only functions`.
+4. **Back up `~/.studyguardian-keys/`** (release upload keys). Losing it means you cannot publish updates signed with it.
 
 ## How to re-run the checks
 ```bash
