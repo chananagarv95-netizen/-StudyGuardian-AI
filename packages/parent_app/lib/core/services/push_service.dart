@@ -54,38 +54,60 @@ class PushService {
     });
   }
 
+  /// Bumped on every sign-out. A registration that started in an earlier
+  /// session sees a different value after its awaits and stops, so it can
+  /// neither write the old user's token nor install a listener for them.
+  static int _generation = 0;
+
   /// Asks for notification permission and stores this device's token on the
   /// signed-in parent's profile. Failures (no Play services, emulator,
   /// permission denied) are logged and never block the app.
   static Future<void> registerForUser(
       String uid, FirestoreService firestore) async {
+    final gen = _generation;
     try {
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission();
+      if (gen != _generation) return;
       final token = await messaging.getToken();
+      if (gen != _generation) return;
       if (token != null) await firestore.addFcmToken(uid, token);
+      if (gen != _generation) return;
       await _tokenRefresh?.cancel(); // one listener per signed-in parent
-      _tokenRefresh = messaging.onTokenRefresh.listen((t) => firestore
-          .addFcmToken(uid, t)
-          .catchError((Object e) => AppLogger.e('Push', 'Token refresh save failed', e)));
+      _tokenRefresh = messaging.onTokenRefresh.listen((t) {
+        if (gen != _generation) return;
+        firestore.addFcmToken(uid, t).catchError(
+            (Object e) => AppLogger.e('Push', 'Token refresh save failed', e));
+      });
     } catch (e) {
       AppLogger.w('Push', 'Push registration skipped: $e');
     }
   }
 
-  /// Call before signing out: detaches this phone's token from [uid] so the
-  /// previous family's alerts stop arriving here, and drops the token.
+  /// Call before signing out. Synchronously ends the session for push (any
+  /// in-flight registration becomes a no-op), then — each step independent
+  /// and bounded so an offline phone never blocks sign-out — detaches this
+  /// phone's token from [uid] and deletes the token at FCM, which stops
+  /// pushes even if the profile write is still queued.
   static Future<void> unregisterForUser(
       String uid, FirestoreService firestore) async {
-    try {
-      await _tokenRefresh?.cancel();
-      _tokenRefresh = null;
-      final messaging = FirebaseMessaging.instance;
-      final token = await messaging.getToken();
-      if (token != null) await firestore.removeFcmToken(uid, token);
-      await messaging.deleteToken();
-    } catch (e) {
-      AppLogger.w('Push', 'Push unregistration skipped: $e');
-    }
+    _generation++;
+    final sub = _tokenRefresh;
+    _tokenRefresh = null;
+    const limit = Duration(seconds: 5);
+    final messaging = FirebaseMessaging.instance;
+    Future<void> bounded(String what, Future<void> Function() step) =>
+        step().timeout(limit).catchError(
+            (Object e) => AppLogger.w('Push', '$what skipped: $e'));
+    await bounded('Refresh listener cancel', () async => sub?.cancel());
+    final token = await messaging
+        .getToken()
+        .timeout(limit)
+        .catchError((Object _) => null);
+    await Future.wait([
+      if (token != null)
+        bounded('Token removal', () => firestore.removeFcmToken(uid, token)),
+      bounded('Token deletion', messaging.deleteToken),
+    ]);
   }
 }

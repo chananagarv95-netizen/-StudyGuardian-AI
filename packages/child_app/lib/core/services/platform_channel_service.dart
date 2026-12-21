@@ -11,8 +11,7 @@ class PlatformChannelService {
   static const String _tag = 'PlatformChannel';
 
   /// The method channel used for all native communication.
-  final MethodChannel _channel =
-      const MethodChannel(kPlatformChannelName);
+  final MethodChannel _channel = const MethodChannel(kPlatformChannelName);
 
   // ===========================================================================
   // Usage Stats
@@ -22,14 +21,14 @@ class PlatformChannelService {
   ///
   /// Returns `{apps: [{packageName, appName, foregroundTime, openCount,
   /// longestSession, backgroundTime}], unlockCount, appSwitchCount}` with
-  /// times in minutes. Empty data when access is missing or the call fails.
+  /// times in minutes. Throws when collection is unavailable.
   Future<UsageSnapshot> getUsageStats(int startTime, int endTime) async {
     try {
       final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         kMethodGetUsageStats,
         {'startTime': startTime, 'endTime': endTime},
       );
-      if (result == null) return const UsageSnapshot();
+      if (result == null) throw StateError('Usage collection returned no data');
       return UsageSnapshot(
         apps: (result['apps'] as List? ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
@@ -39,7 +38,7 @@ class PlatformChannelService {
       );
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to get usage stats', e, st);
-      return const UsageSnapshot();
+      rethrow;
     }
   }
 
@@ -126,8 +125,8 @@ class PlatformChannelService {
   /// Checks whether the foreground service is currently running.
   Future<bool> isForegroundServiceRunning() async {
     try {
-      final result = await _channel
-          .invokeMethod<bool>(kMethodIsForegroundServiceRunning);
+      final result =
+          await _channel.invokeMethod<bool>(kMethodIsForegroundServiceRunning);
       return result ?? false;
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to check foreground service status', e, st);
@@ -168,13 +167,11 @@ class PlatformChannelService {
   /// Returns metadata for all installed applications.
   Future<List<Map<String, dynamic>>> getInstalledApps() async {
     try {
-      final result = await _channel
-          .invokeMethod<List<dynamic>>(kMethodGetInstalledApps);
+      final result =
+          await _channel.invokeMethod<List<dynamic>>(kMethodGetInstalledApps);
 
       if (result == null) return [];
-      return result
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      return result.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to get installed apps', e, st);
       return [];

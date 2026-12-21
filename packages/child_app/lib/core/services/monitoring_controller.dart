@@ -27,8 +27,8 @@ class MonitoringController {
   /// Called after this device was unpaired by the parent and local pairing
   /// state has been cleared.
   final void Function() onUnpaired;
-  late final SyncRepositoryImpl _sync =
-      SyncRepositoryImpl(firestoreService: _firestore, platformService: _platform);
+  late final SyncRepositoryImpl _sync = SyncRepositoryImpl(
+      firestoreService: _firestore, platformService: _platform);
 
   PerformanceMode? _mode;
   Timer? _liveTimer;
@@ -77,6 +77,10 @@ class MonitoringController {
     } on DeviceUnpairedException {
       await _unpair();
       return;
+    } on SyncSkippedException {
+      lastError =
+          'Usage collection skipped while the screen is off and battery is low';
+      if (_mode == null) _applyMode(PerformanceMode.balanced);
     } catch (e, st) {
       lastError = e.toString();
       AppLogger.e(_tag, 'Sync failed', e, st);
@@ -116,7 +120,11 @@ class MonitoringController {
     AppLogger.w(_tag, 'Device was unpaired by the parent');
     _unpaired = true;
     dispose();
-    await WorkManagerService.cancelAllSync();
+    try {
+      await WorkManagerService.cancelAllSync();
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Could not cancel background sync', e, st);
+    }
     await _platform.stopForegroundService();
     await _hive.saveSettings(kDeviceIdKey, null);
     await _hive.saveSettings(kFamilyIdKey, null);

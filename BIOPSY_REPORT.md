@@ -136,6 +136,43 @@ A second model reviewed the PR. Its findings were checked against the code; the 
 
 Also in round 2: release builds now sign with per-app **upload keys** (outside the repo); the family is named after the parent's profile name.
 
+### Round 3: second independent review (Codex, 28 findings) on 2026-12-21
+A stronger-model review reproduced remaining gaps in revocation, isolation and re-pairing. All 28 were triaged; fixes are below. The rules test now has 5 cases and **fails 4 of 5 against the round-2 rules** (control run); functions test has 4 cases.
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | Deleting a device let its id be re-registered and inherit its history | FIXED: devices are never deleted (unpair = flag) |
+| 2 | An unpaired child could re-add itself; the code stayed usable | FIXED: unpair rotates the code; a join needs a **newly created** marker under the **current** code |
+| 3 | Any account could attach its family to an unrelated parent | FIXED: `parentIds` frozen on client writes |
+| 4 | One malformed record could stop the report job | FIXED: rules check upload shapes; job isolates devices, skips bad data, chunks tokens at 500 |
+| 5 | Sign-out could hang offline / leave pushes on | FIXED (code): bounded, independent token cleanup; sign-out always runs |
+| 6 | Re-pairing the same child, or resuming an interrupted join, failed | FIXED: re-pair with the new code (tested); join resumes if already a member; pending device id reused |
+| 7 | A new family received activity from before pairing | FIXED (code): first day counted from the pairing time |
+| 8 | Missing Usage Access / channel errors overwrote history with zeros | FIXED (code): "cannot collect" is an error, not an empty day; saved days are never blanked |
+| 9 | The parent could miss the first committed family | FIXED (code): metadata-change snapshots |
+| 10 | Parent listeners died on a day with no upload yet | FIXED: device-scoped day queries (empty result tested) |
+| 11 | A second parent had admin powers | FIXED: admin = primary parent only (rules + UI) |
+| 12 | Child alerts could collide with server ids and carry forged text | FIXED: reserved `perm_` ids, fixed wording from the device record, server time |
+| 13 | A malformed child record could hide the device list | FIXED: typed device writes; bad rows skipped when decoding |
+| 14 | Removed children kept reading their old data; shared-uid devices got stuck | FIXED: removed child loses data access; all of a child's devices unpaired together; denied writes re-check pairing |
+| 15 | Background unpair stranded the child on the permissions screen | FIXED (code): foreground pairing check before permission routing |
+| 16 | Child could show the wrong family after re-pairing | FIXED (code): family loaded by the paired family id |
+| 17 | A failed push was never retried once its alert existed | FIXED (code): `pushed` flag; per-parent isolation |
+| 18 | In-flight push registration could survive logout | FIXED (code): session generation counter |
+| 19 | Late data left weekly/monthly reports stale | FIXED: job refreshes the last 7 days, last week, last month (tested) |
+| 20 | Usage crossing midnight during upload was lost | FIXED (code): catch-up from `lastCollectedDate`, not the heartbeat |
+| 21 | Catch-up days raised "today" distraction alerts | FIXED (code) |
+| 22 | Low-battery alert missed screen-off / unplug cases | FIXED (code): status always uploaded; "low and unplugged" transition |
+| 23 | Usage across shutdown, or sessions longer than 12 h, miscounted | FIXED (code): shutdown/startup events, 24 h lookback |
+| 24 | Continuation after screen-off could reopen an app | FIXED (code); device-dependent, NOT VERIFIED on hardware |
+| 25 | Day windows broke at daylight-saving changes | FIXED (code): calendar-day arithmetic |
+| 26 | Report dates shifted a day west of UTC | FIXED (code) |
+| 27 | Refreshed older reports sorted first | FIXED (code): sort by period |
+| 28 | Unpaired devices' history was unreachable | FIXED (code): "Archived devices", read-only |
+| — | Date keys relied on `en-CA` locale formatting | FIXED: explicit parts (tested at the year boundary) |
+
+**Not re-run after round 3:** the end-to-end emulator walkthrough (disk too full to boot the emulator). Everything above is covered by the rules/functions tests, analysis, release builds, or code review only, as marked.
+
 ---
 
 ## Not verified / known limits

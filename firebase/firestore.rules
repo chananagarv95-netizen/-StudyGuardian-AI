@@ -5,6 +5,12 @@ rules_version = '2';
 // Collections and field names here must match what the apps write
 // (packages/shared/lib/services/firestore_service.dart and the models).
 // Covered by firebase/test/rules.test.mjs — run it after any change.
+//
+// Model: a family has one primary parent (the only administrator), any
+// number of children, and one current pairing code. Children join by proving
+// they know the current code. Removing a child rotates the code, so the old
+// code stops working. Device records are never deleted: an unpaired device
+// keeps its id and its history stays readable to the parents.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -21,6 +27,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/devices/$(deviceId);
     }
 
+    function codeDoc(code) {
+      return /databases/$(database)/documents/pairing_codes/$(code);
+    }
+
+    function joinDoc(code, uid) {
+      return /databases/$(database)/documents/pairing_codes/$(code)/joins/$(uid);
+    }
+
     function isMemberOf(familyId) {
       return signedIn() && exists(familyDoc(familyId)) && (
         request.auth.uid in get(familyDoc(familyId)).data.parentIds ||
@@ -30,6 +44,13 @@ service cloud.firestore {
     function isParentOf(familyId) {
       return signedIn() && exists(familyDoc(familyId)) &&
         request.auth.uid in get(familyDoc(familyId)).data.parentIds;
+    }
+
+    // The only parent who may administer (a second parent, if that feature
+    // is added, must never be able to lock the primary out).
+    function isPrimaryOf(familyId) {
+      return signedIn() && exists(familyDoc(familyId)) &&
+        get(familyDoc(familyId)).data.primaryParentId == request.auth.uid;
     }
 
     function deviceData(deviceId) {
@@ -45,13 +66,13 @@ service cloud.firestore {
         isMemberOf(deviceData(deviceId).familyId);
     }
 
-    // Monitoring data is readable by the family's parents and by the child
-    // whose device it is, never by sibling devices. History stays readable
-    // to parents after unpairing because the device record is kept.
+    // Monitoring data: the family's parents (also for unpaired devices, whose
+    // records are kept) and the owning child while it is still paired. Never
+    // sibling devices.
     function canReadDeviceData(deviceId) {
       return signedIn() && exists(deviceDoc(deviceId)) && (
         isParentOf(deviceData(deviceId).familyId) ||
-        deviceData(deviceId).userId == request.auth.uid);
+        ownsActiveDevice(deviceId));
     }
 
     function unchanged(field) {
@@ -60,6 +81,10 @@ service cloud.firestore {
 
     function onlyChanges(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    function isDateKey(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
     // ── users/{userId} ───────────────────────────────────────────────────
@@ -81,20 +106,34 @@ service cloud.firestore {
       allow create: if signedIn() &&
         request.resource.data.primaryParentId == request.auth.uid &&
         request.resource.data.parentIds == [request.auth.uid] &&
-        request.resource.data.childIds == [];
+        request.resource.data.childIds == [] &&
+        request.resource.data.pairingCode is string &&
+        getAfter(codeDoc(request.resource.data.pairingCode)).data.familyId == familyId;
 
-      // Only the primary parent administers the family (a second parent,
-      // once that feature exists, must not be able to remove the primary).
+      // Primary parent: may rename, remove children and rotate the code.
+      // parentIds never change from a client (no invitation flow exists), so
+      // nobody can attach a family to an unrelated parent. Removing a child
+      // requires rotating the code in the same write, so the removed child
+      // cannot rejoin with the code it already knows.
       allow update: if (signedIn() &&
           request.auth.uid == resource.data.primaryParentId &&
-          unchanged('primaryParentId') && unchanged('createdAt'))
-        // A device may add exactly itself to childIds, and only in the same
-        // write that records it under the family's pairing code: knowing the
-        // family id alone is not enough, it must know the code.
+          unchanged('primaryParentId') && unchanged('createdAt') &&
+          unchanged('parentIds') &&
+          resource.data.childIds.toSet().hasAll(request.resource.data.childIds) &&
+          (request.resource.data.childIds.size() == resource.data.childIds.size() ||
+            request.resource.data.pairingCode != resource.data.pairingCode) &&
+          (unchanged('pairingCode') || (
+            getAfter(codeDoc(request.resource.data.pairingCode)).data.familyId == familyId &&
+            !existsAfter(codeDoc(resource.data.pairingCode)))))
+        // A device adds exactly itself, proving it knows the CURRENT code by
+        // creating its marker under that code in this same write. A marker
+        // left from an earlier join does not count (it existed before).
         || (signedIn() && onlyChanges(['childIds']) &&
           request.resource.data.childIds.toSet() ==
             resource.data.childIds.toSet().union([request.auth.uid].toSet()) &&
-          existsAfter(/databases/$(database)/documents/pairing_codes/$(resource.data.pairingCode)/joins/$(request.auth.uid)));
+          get(codeDoc(resource.data.pairingCode)).data.familyId == familyId &&
+          !exists(joinDoc(resource.data.pairingCode, request.auth.uid)) &&
+          existsAfter(joinDoc(resource.data.pairingCode, request.auth.uid)));
 
       allow delete: if false;
     }
@@ -104,67 +143,108 @@ service cloud.firestore {
       // A device can resolve one code it was told; codes cannot be listed.
       allow get: if signedIn();
       allow list: if false;
+      // Only as the family's current code, by its primary parent.
       allow create: if signedIn() &&
         getAfter(familyDoc(request.resource.data.familyId)).data.primaryParentId
-          == request.auth.uid;
+          == request.auth.uid &&
+        getAfter(familyDoc(request.resource.data.familyId)).data.pairingCode == code;
       allow update: if false;
-      allow delete: if isParentOf(resource.data.familyId);
+      // Only a code that is no longer current (retired during rotation).
+      allow delete: if isPrimaryOf(resource.data.familyId) &&
+        getAfter(familyDoc(resource.data.familyId)).data.pairingCode != code;
 
-      // joins/{uid}: written by a joining device in the same batch as its
-      // childIds update; its path proves the device knew the code.
+      // joins/{uid}: created only together with that uid's transition from
+      // non-member to member of the code's family (see families.update).
       match /joins/{uid} {
         allow create: if signedIn() && request.auth.uid == uid &&
-          exists(/databases/$(database)/documents/pairing_codes/$(code));
+          exists(codeDoc(code)) &&
+          !(uid in get(familyDoc(get(codeDoc(code)).data.familyId)).data.childIds) &&
+          uid in getAfter(familyDoc(get(codeDoc(code)).data.familyId)).data.childIds;
         allow read, update, delete: if false;
       }
     }
 
     // ── devices/{deviceId} ───────────────────────────────────────────────
     match /devices/{deviceId} {
+      // Parents of the family, and the owner (also after unpairing, so the
+      // child app can see it was unpaired).
       allow read: if signedIn() && (isParentOf(resource.data.familyId) ||
         resource.data.userId == request.auth.uid);
 
+      // Typed, with the parent's controls at their safe defaults.
       allow create: if signedIn() &&
         request.resource.data.userId == request.auth.uid &&
-        request.resource.data.get('unpaired', false) == false &&
-        isMemberOf(request.resource.data.familyId);
+        isMemberOf(request.resource.data.familyId) &&
+        request.resource.data.keys().hasOnly(['userId', 'familyId', 'deviceName',
+          'model', 'manufacturer', 'androidVersion', 'serialNumber', 'role',
+          'lastSeen', 'isOnline', 'fcmToken', 'createdAt', 'performanceMode',
+          'liveModeExpiresAt', 'unpaired']) &&
+        request.resource.data.deviceName is string &&
+        request.resource.data.deviceName.size() <= 100 &&
+        request.resource.data.lastSeen is timestamp &&
+        request.resource.data.createdAt is timestamp &&
+        request.resource.data.isOnline is bool &&
+        request.resource.data.performanceMode == 'balanced' &&
+        request.resource.data.liveModeExpiresAt == null &&
+        request.resource.data.unpaired == false;
 
-      // The paired child keeps its own record current but cannot touch the
-      // parent's controls; the primary parent may change the sync mode or
-      // unpair the device.
-      allow update: if (signedIn() && resource.data.userId == request.auth.uid &&
-          resource.data.get('unpaired', false) == false &&
-          unchanged('userId') && unchanged('familyId') && unchanged('createdAt') &&
-          unchanged('performanceMode') && unchanged('liveModeExpiresAt') &&
-          unchanged('unpaired'))
-        || (isParentOf(resource.data.familyId) &&
-          onlyChanges(['performanceMode', 'liveModeExpiresAt', 'unpaired', 'isOnline']));
+      // The paired child may only refresh its heartbeat fields.
+      allow update: if (ownsActiveDevice(deviceId) &&
+          onlyChanges(['isOnline', 'lastSeen', 'lastCollectedDate']) &&
+          request.resource.data.isOnline is bool &&
+          request.resource.data.lastSeen is timestamp &&
+          (request.resource.data.get('lastCollectedDate', null) == null ||
+            isDateKey(request.resource.data.lastCollectedDate)))
+        // The primary parent sets the sync mode, or unpairs. Unpairing is
+        // one-way and must remove the child from the family in the same write.
+        || (isPrimaryOf(resource.data.familyId) &&
+          onlyChanges(['performanceMode', 'liveModeExpiresAt', 'unpaired', 'isOnline']) &&
+          request.resource.data.performanceMode in ['eco', 'balanced', 'live'] &&
+          (request.resource.data.liveModeExpiresAt == null ||
+            request.resource.data.liveModeExpiresAt is timestamp) &&
+          request.resource.data.get('unpaired', false) is bool &&
+          !(resource.data.get('unpaired', false) == true &&
+            request.resource.data.get('unpaired', false) == false) &&
+          (request.resource.data.get('unpaired', false) == false ||
+            !(resource.data.userId in
+              getAfter(familyDoc(resource.data.familyId)).data.childIds)));
 
-      // Unpairing keeps the record (so parents keep the history); only a
-      // parent may delete one outright.
-      allow delete: if isParentOf(resource.data.familyId);
+      // Never deleted: a freed id could be re-registered by someone else and
+      // inherit the old device's history.
+      allow delete: if false;
     }
 
     // ── device_status/{deviceId} ─────────────────────────────────────────
     match /device_status/{deviceId} {
       allow read: if canReadDeviceData(deviceId);
       allow create, update: if ownsActiveDevice(deviceId) &&
-        request.resource.data.deviceId == deviceId;
+        request.resource.data.deviceId == deviceId &&
+        request.resource.data.get('battery', 0) is number;
       allow delete: if false;
     }
 
     // ── daily_usage/{deviceId_date} and study_analytics/{deviceId_date} ──
+    // Shapes are checked so a malformed upload cannot break report jobs.
     match /daily_usage/{docId} {
       allow read: if canReadDeviceData(resource.data.deviceId);
       allow create, update: if ownsActiveDevice(request.resource.data.deviceId) &&
-        docId == request.resource.data.deviceId + '_' + request.resource.data.date;
+        isDateKey(request.resource.data.date) &&
+        docId == request.resource.data.deviceId + '_' + request.resource.data.date &&
+        request.resource.data.apps is list &&
+        request.resource.data.apps.size() <= 500 &&
+        request.resource.data.totalScreenTime is int &&
+        request.resource.data.totalScreenTime >= 0;
       allow delete: if false;
     }
 
     match /study_analytics/{docId} {
       allow read: if canReadDeviceData(resource.data.deviceId);
       allow create, update: if ownsActiveDevice(request.resource.data.deviceId) &&
-        docId == request.resource.data.deviceId + '_' + request.resource.data.date;
+        isDateKey(request.resource.data.date) &&
+        docId == request.resource.data.deviceId + '_' + request.resource.data.date &&
+        request.resource.data.studyScore is number &&
+        request.resource.data.focusScore is number &&
+        request.resource.data.distractionScore is number;
       allow delete: if false;
     }
 
@@ -173,21 +253,33 @@ service cloud.firestore {
       allow read: if canReadDeviceData(resource.data.deviceId);
       allow create, update: if false;
       allow delete: if exists(deviceDoc(resource.data.deviceId)) &&
-        isParentOf(get(deviceDoc(resource.data.deviceId)).data.familyId);
+        isPrimaryOf(deviceData(resource.data.deviceId).familyId);
     }
 
     // ── notifications/{notificationId} ───────────────────────────────────
     match /notifications/{notificationId} {
-      // Alerts are for parents. Cloud Functions write most of them; a child
-      // device may only report its own revoked permission.
       allow read: if isParentOf(resource.data.familyId);
-      allow create: if request.resource.data.type == 'permissionRevoked' &&
-        request.resource.data.read == false &&
-        ownsActiveDevice(request.resource.data.deviceId) &&
-        deviceData(request.resource.data.deviceId).familyId == request.resource.data.familyId;
+
+      // Cloud Functions write all alerts except one: a paired child reports
+      // that its own Usage Access was turned off. That alert has a reserved id
+      // prefix (server ids never start with "perm_"), fixed wording built from
+      // the trusted device record, and the server's time.
+      allow create: if ownsActiveDevice(request.resource.data.deviceId) &&
+        notificationId.matches('^perm_' + request.resource.data.deviceId + '_[0-9]{1,13}$') &&
+        request.resource.data.keys().hasOnly(['familyId', 'type', 'title', 'body',
+          'deviceId', 'deviceName', 'timestamp', 'read']) &&
+        request.resource.data.type == 'permissionRevoked' &&
+        request.resource.data.familyId == deviceData(request.resource.data.deviceId).familyId &&
+        request.resource.data.deviceName == deviceData(request.resource.data.deviceId).deviceName &&
+        request.resource.data.title == 'Usage Access turned off' &&
+        request.resource.data.body == request.resource.data.deviceName +
+          ' turned off Usage Access. Monitoring data may be incomplete until it is turned back on.' &&
+        request.resource.data.timestamp == request.time &&
+        request.resource.data.read == false;
+
       allow update: if isParentOf(resource.data.familyId) &&
         onlyChanges(['read']) && request.resource.data.read == true;
-      allow delete: if isParentOf(resource.data.familyId);
+      allow delete: if isPrimaryOf(resource.data.familyId);
     }
 
     // ── Everything else is closed ────────────────────────────────────────

@@ -10,6 +10,9 @@ const db = getFirestore();
 test("date helpers", () => {
   assert.strictEqual(fns.shiftKey("2026-03-01", -1), "2026-02-28");
   assert.strictEqual(fns.shiftKey("2026-12-31", 1), "2027-01-01");
+  // 18:31 UTC on Dec 31 is already Jan 1 in India; single digits are padded.
+  assert.strictEqual(fns.dateKey(new Date("2026-12-31T18:31:00Z")), "2027-01-01");
+  assert.strictEqual(fns.dateKey(new Date("2026-03-04T06:00:00Z")), "2026-03-04");
 });
 
 test("daily + weekly reports aggregate synced data", async () => {
@@ -49,4 +52,22 @@ test("re-running the job does not duplicate alerts; unpaired devices are skipped
   const notes = await db.collection("notifications").where("familyId", "==", "f1").get();
   assert.strictEqual(notes.docs.filter((d) => d.data().type === "dailyReportReady").length, 1);
   assert.strictEqual((await db.doc("reports/d2_daily_2026-12-20").get()).exists, false);
+});
+
+test("a malformed upload cannot stop other reports; late data refreshes the week", async () => {
+  // d3: valid analytics but a malformed usage doc (apps is a map, null entry).
+  await db.doc("devices/d3").set({familyId: "f1", userId: "c3", deviceName: "Bad"});
+  await db.doc("study_analytics/d3_2026-12-21").set({deviceId: "d3", date: "2026-12-21", studyScore: "NaN-ish"});
+  await db.doc("daily_usage/d3_2026-12-21").set({deviceId: "d3", date: "2026-12-21", apps: {x: 1}});
+  await db.doc("study_analytics/d1_2026-12-21").set({deviceId: "d1", date: "2026-12-21", studyScore: 70, totalScreenTime: 10});
+  await db.doc("daily_usage/d1_2026-12-21").set({deviceId: "d1", date: "2026-12-21", totalScreenTime: 10, apps: [null, {packageName: "a.edu", foregroundTime: 10}]});
+  // Tuesday run: Monday's reports are built for both devices.
+  await fns.generateReportsFor("2026-12-22");
+  assert.strictEqual((await db.doc("reports/d1_daily_2026-12-21").get()).data().data.studyScore, 70);
+  assert.strictEqual((await db.doc("reports/d3_daily_2026-12-21").get()).data().data.studyScore, 0);
+  // Sunday's data arrives late and changes; the next run fixes the closed week.
+  await db.doc("study_analytics/d1_2026-12-20").update({studyScore: 100});
+  await fns.generateReportsFor("2026-12-23");
+  assert.strictEqual((await db.doc("reports/d1_daily_2026-12-20").get()).data().data.studyScore, 100);
+  assert.strictEqual((await db.doc("reports/d1_weekly_2026-12-14").get()).data().data.studyScore, 70);
 });

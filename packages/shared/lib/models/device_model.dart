@@ -44,6 +44,10 @@ class DeviceModel {
   /// parent can still read its history; the child stops syncing.
   final bool unpaired;
 
+  /// Last local day (`yyyy-MM-dd`) whose usage was fully collected and
+  /// uploaded; catch-up after an outage restarts from here.
+  final String? lastCollectedDate;
+
   /// Firebase Cloud Messaging token for push notifications to this device.
   final String? fcmToken;
 
@@ -70,6 +74,7 @@ class DeviceModel {
     required this.lastSeen,
     this.isOnline = false,
     this.unpaired = false,
+    this.lastCollectedDate,
     this.fcmToken,
     required this.createdAt,
     this.performanceMode = PerformanceMode.balanced,
@@ -100,6 +105,7 @@ class DeviceModel {
           (data['lastSeen'] as Timestamp?)?.toDate() ?? DateTime.now(),
       isOnline: data['isOnline'] as bool? ?? false,
       unpaired: data['unpaired'] as bool? ?? false,
+      lastCollectedDate: data['lastCollectedDate'] as String?,
       fcmToken: data['fcmToken'] as String?,
       createdAt:
           (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
@@ -150,6 +156,7 @@ class DeviceModel {
           : DateTime.now(),
       isOnline: json['isOnline'] as bool? ?? false,
       unpaired: json['unpaired'] as bool? ?? false,
+      lastCollectedDate: json['lastCollectedDate'] as String?,
       fcmToken: json['fcmToken'] as String?,
       createdAt: json['createdAt'] != null
           ? DateTime.parse(json['createdAt'] as String)

@@ -24,33 +24,44 @@ class UsageRepositoryImpl implements UsageRepository {
 
   @override
   Future<({DailyUsageModel usage, int appSwitchCount})> collectDailyUsage(
-      String deviceId, String date) async {
+      String deviceId, String date,
+      {DateTime? pairedAt}) async {
     try {
       // Parse date to get start/end epoch
       final dateTime = DateTime.parse(date);
       final startOfDay = DateTime(dateTime.year, dateTime.month, dateTime.day);
-      final endOfDay = startOfDay.add(const Duration(days: 1));
+      final endOfDay =
+          DateTime(dateTime.year, dateTime.month, dateTime.day + 1);
+      final pairing = pairedAt?.toLocal();
+      final countingStart = pairing != null &&
+              pairing.isAfter(startOfDay) &&
+              pairing.isBefore(endOfDay)
+          ? pairing
+          : startOfDay;
 
       // Query native UsageStatsManager
       final snapshot = await _platformService.getUsageStats(
-        startOfDay.millisecondsSinceEpoch,
+        countingStart.millisecondsSinceEpoch,
         endOfDay.millisecondsSinceEpoch,
       );
 
       // Transform raw usage into AppUsageModel list
-      final apps = snapshot.apps.map((entry) {
-        final packageName = entry['packageName'] as String? ?? '';
-        return AppUsageModel(
-          packageName: packageName,
-          appName: entry['appName'] as String? ?? packageName,
-          category: AppClassifier.classifyApp(
-              packageName, entry['appName'] as String? ?? packageName),
-          foregroundTime: (entry['foregroundTime'] as num?)?.toInt() ?? 0,
-          backgroundTime: (entry['backgroundTime'] as num?)?.toInt() ?? 0,
-          openCount: (entry['openCount'] as num?)?.toInt() ?? 0,
-          longestSession: (entry['longestSession'] as num?)?.toInt() ?? 0,
-        );
-      }).where((app) => app.foregroundTime > 0).toList();
+      final apps = snapshot.apps
+          .map((entry) {
+            final packageName = entry['packageName'] as String? ?? '';
+            return AppUsageModel(
+              packageName: packageName,
+              appName: entry['appName'] as String? ?? packageName,
+              category: AppClassifier.classifyApp(
+                  packageName, entry['appName'] as String? ?? packageName),
+              foregroundTime: (entry['foregroundTime'] as num?)?.toInt() ?? 0,
+              backgroundTime: (entry['backgroundTime'] as num?)?.toInt() ?? 0,
+              openCount: (entry['openCount'] as num?)?.toInt() ?? 0,
+              longestSession: (entry['longestSession'] as num?)?.toInt() ?? 0,
+            );
+          })
+          .where((app) => app.foregroundTime > 0)
+          .toList();
 
       // Compute totals
       final totalScreenTime =
@@ -66,8 +77,10 @@ class UsageRepositoryImpl implements UsageRepository {
         apps: apps,
       );
 
-      AppLogger.i('UsageRepo', 'Collected ${apps.length} apps, '
-          '${totalScreenTime}m total screen time for $date');
+      AppLogger.i(
+          'UsageRepo',
+          'Collected ${apps.length} apps, '
+              '${totalScreenTime}m total screen time for $date');
       return (usage: usage, appSwitchCount: snapshot.appSwitchCount);
     } catch (e, st) {
       AppLogger.e('UsageRepo', 'Failed to collect daily usage', e, st);
@@ -163,15 +176,16 @@ class UsageRepositoryImpl implements UsageRepository {
       );
 
       // Generate summary from both models
-      final summary =
-          SummaryGenerator.generateDailySummary(usage, analytics);
+      final summary = SummaryGenerator.generateDailySummary(usage, analytics);
 
       // Return a copy with the summary filled in
       final analyticsWithSummary = analytics.copyWith(aiSummary: summary);
 
-      AppLogger.i('UsageRepo', 'Computed analytics for $date: '
-          'study=${analyticsWithSummary.studyScore}, '
-          'focus=${analyticsWithSummary.focusScore}');
+      AppLogger.i(
+          'UsageRepo',
+          'Computed analytics for $date: '
+              'study=${analyticsWithSummary.studyScore}, '
+              'focus=${analyticsWithSummary.focusScore}');
       return analyticsWithSummary;
     } catch (e, st) {
       AppLogger.e('UsageRepo', 'Failed to compute study analytics', e, st);

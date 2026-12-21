@@ -46,46 +46,69 @@ interface Alert {
  */
 export async function notifyParents(alert: Alert, id: string): Promise<void> {
   // Firestore triggers are delivered at least once: a deterministic id plus
-  // create() makes a retried event a no-op instead of a second alert/push.
+  // create() makes a retried event reuse the same alert. The push is tracked
+  // separately (`pushed`), so a retry still delivers it if an earlier attempt
+  // failed after the alert was saved.
+  const ref = db.collection("notifications").doc(id);
   try {
-    await db.collection("notifications").doc(id).create({
-    familyId: alert.familyId,
-    type: alert.type,
-    title: alert.title,
-    body: alert.body,
-    deviceId: alert.deviceId ?? "",
-    deviceName: alert.deviceName ?? "",
-    timestamp: Timestamp.now(),
-    read: false,
+    await ref.create({
+      familyId: alert.familyId,
+      type: alert.type,
+      title: alert.title,
+      body: alert.body,
+      deviceId: alert.deviceId ?? "",
+      deviceName: alert.deviceName ?? "",
+      timestamp: Timestamp.now(),
+      read: false,
+      pushed: false,
     });
   } catch (e) {
-    if ((e as {code?: number}).code === 6) return; // ALREADY_EXISTS: retry
-    throw e;
+    if ((e as {code?: number}).code !== 6) throw e; // 6 = ALREADY_EXISTS
+    if ((await ref.get()).data()?.pushed === true) return;
   }
 
   const family = (await db.collection("families").doc(alert.familyId).get()).data();
-  const parentIds: string[] = family?.parentIds ?? [];
+  const parentIds = strings(family?.parentIds);
+  let allDelivered = true;
   for (const parentId of parentIds) {
-    const userRef = db.collection("users").doc(parentId);
-    const tokens: string[] = (await userRef.get()).data()?.fcmTokens ?? [];
-    if (tokens.length === 0) continue;
+    // One parent's failure must not stop the others.
+    try {
+      await pushToUser(parentId, alert);
+    } catch (e) {
+      allDelivered = false;
+      logger.error(`Push to ${parentId} failed`, e);
+    }
+  }
+  if (allDelivered) await ref.update({pushed: true});
+}
 
+/** The string entries of [v], or [] when it is not an array. */
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+}
+
+async function pushToUser(uid: string, alert: Alert): Promise<void> {
+  const userRef = db.collection("users").doc(uid);
+  const tokens = strings((await userRef.get()).data()?.fcmTokens);
+  const dead: string[] = [];
+  // FCM accepts at most 500 tokens per multicast.
+  for (let i = 0; i < tokens.length; i += 500) {
+    const batch = tokens.slice(i, i + 500);
     const res = await getMessaging().sendEachForMulticast({
-      tokens,
+      tokens: batch,
       notification: {title: alert.title, body: alert.body},
       data: {type: alert.type, familyId: alert.familyId, deviceId: alert.deviceId ?? ""},
       android: {priority: "high", notification: {channelId: "studyguardian_alerts"}},
     });
-
-    const dead = tokens.filter((_, i) => {
-      const code = res.responses[i].error?.code;
-      return code === "messaging/registration-token-not-registered" ||
-        code === "messaging/invalid-registration-token";
+    res.responses.forEach((r, j) => {
+      const code = r.error?.code;
+      if (code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token") dead.push(batch[j]);
     });
-    if (dead.length > 0) {
-      await userRef.update({fcmTokens: FieldValue.arrayRemove(...dead)});
-    }
-    logger.info(`Push to ${parentId}: ${res.successCount} sent, ${res.failureCount} failed`);
+    logger.info(`Push to ${uid}: ${res.successCount} sent, ${res.failureCount} failed`);
+  }
+  if (dead.length > 0) {
+    await userRef.update({fcmTokens: FieldValue.arrayRemove(...dead)});
   }
 }
 
@@ -126,9 +149,12 @@ export const onHighDistractionAlert = onDocumentWritten(
   async (event) => {
     const after = event.data?.after?.data();
     const before = event.data?.before?.data();
-    if (!after) return;
-    const now = Number(after.distractionScore ?? 0);
+    if (!after || !isDateKey(after.date)) return;
+    // Catch-up uploads of older days must not raise a "today" warning.
+    if (after.date < shiftKey(dateKey(new Date()), -1)) return;
+    const now = Number(after.distractionScore);
     const was = Number(before?.distractionScore ?? 0);
+    if (!Number.isFinite(now)) return;
     if (now <= DISTRACTION_THRESHOLD || was > DISTRACTION_THRESHOLD) return;
 
     const dev = await deviceInfo(after.deviceId);
@@ -153,10 +179,14 @@ export const onLowBattery = onDocumentWritten(
   async (event) => {
     const after = event.data?.after?.data();
     const before = event.data?.before?.data();
-    if (!after || after.isCharging) return;
-    const now = Number(after.battery ?? 100);
-    const was = Number(before?.battery ?? 100);
-    if (now >= LOW_BATTERY_THRESHOLD || was < LOW_BATTERY_THRESHOLD) return;
+    if (!after) return;
+    const low = (d: Record<string, unknown> | undefined) => !!d &&
+      Number.isFinite(Number(d.battery)) &&
+      Number(d.battery) < LOW_BATTERY_THRESHOLD && d.isCharging !== true;
+    // Alert when the device becomes "low and unplugged" (e.g. unplugged at
+    // 12%), not on every sync while it stays that way.
+    if (!low(after) || low(before)) return;
+    const now = Number(after.battery);
 
     const dev = await deviceInfo(event.params.deviceId);
     if (!dev) return;
@@ -177,7 +207,15 @@ export const onLowBattery = onDocumentWritten(
 
 /** `yyyy-MM-dd` for [d] in REPORT_TIMEZONE. */
 export function dateKey(d: Date): string {
-  return d.toLocaleDateString("en-CA", {timeZone: REPORT_TIMEZONE});
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: REPORT_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+export function isDateKey(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 }
 
 /** Returns the `yyyy-MM-dd` key [days] before [key]. */
@@ -187,6 +225,8 @@ export function shiftKey(key: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** A finite number, else 0. */
+const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const avg = (xs: number[]) => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -212,12 +252,15 @@ export async function buildReport(
 
   const appTotals = new Map<string, {appName: string; category: string; minutes: number}>();
   for (const u of usageSnap.docs.map((d) => d.data())) {
-    for (const app of (u.apps ?? []) as Array<Record<string, unknown>>) {
+    // Skip malformed uploads instead of failing the whole job.
+    if (!Array.isArray(u.apps)) continue;
+    for (const app of u.apps as Array<Record<string, unknown> | null>) {
+      if (!app || typeof app !== "object") continue;
       const key = String(app.packageName ?? "");
       const prev = appTotals.get(key) ?? {
         appName: String(app.appName ?? key), category: String(app.category ?? "others"), minutes: 0,
       };
-      prev.minutes += Number(app.foregroundTime ?? 0);
+      prev.minutes += num(app.foregroundTime);
       appTotals.set(key, prev);
     }
   }
@@ -226,7 +269,7 @@ export async function buildReport(
     .slice(0, 5)
     .map(([packageName, v]) => ({packageName, ...v}));
 
-  const n = (f: string) => days.map((d) => Number(d[f] ?? 0));
+  const n = (f: string) => days.map((d) => num(d[f]));
   const studyScore = avg(n("studyScore"));
   const totalScreenTime = sum(n("totalScreenTime"));
   const educationTime = sum(n("educationTime"));
@@ -270,34 +313,50 @@ export async function buildReport(
  */
 export async function generateReportsFor(today: string): Promise<number> {
   const yesterday = shiftKey(today, -1);
-  const isMonday = new Date(`${today}T12:00:00Z`).getUTCDay() === 1;
-  const isFirst = today.endsWith("-01");
-  const monthStart = `${yesterday.slice(0, 8)}01`;
+  // The child finishes missed days up to a week late, so refresh that whole
+  // window, the last closed week and (early in a month) the last month.
+  const weekday = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7; // Mon=0
+  const thisMonday = shiftKey(today, -weekday);
+  const lastWeek: [string, string] = [shiftKey(thisMonday, -7), shiftKey(thisMonday, -1)];
+  const monthStart = `${today.slice(0, 8)}01`;
+  const lastMonthEnd = shiftKey(monthStart, -1);
+  const lastMonth: [string, string] = [`${lastMonthEnd.slice(0, 8)}01`, lastMonthEnd];
+  const earlyInMonth = Number(today.slice(8, 10)) <= 8;
 
   let made = 0;
   const devices = await db.collection("devices").get();
   const familiesNotified = new Set<string>();
   for (const dev of devices.docs) {
     const {familyId, unpaired} = dev.data();
-    if (!familyId || unpaired) continue;
-    const ok = await buildReport(dev.id, familyId, "daily", yesterday, yesterday);
-    // Refresh the day before too: a device that was offline at midnight
-    // syncs the rest of that day later (no new notification for it).
-    await buildReport(dev.id, familyId, "daily", shiftKey(yesterday, -1), shiftKey(yesterday, -1));
-    if (isMonday) await buildReport(dev.id, familyId, "weekly", shiftKey(today, -7), yesterday);
-    if (isFirst) await buildReport(dev.id, familyId, "monthly", monthStart, yesterday);
-    if (ok) {
-      made++;
-      familiesNotified.add(familyId);
+    if (typeof familyId !== "string" || !familyId || unpaired) continue;
+    // One device's bad data must not stop reports for everyone else.
+    try {
+      const ok = await buildReport(dev.id, familyId, "daily", yesterday, yesterday);
+      for (let back = 2; back <= 7; back++) {
+        const day = shiftKey(today, -back);
+        await buildReport(dev.id, familyId, "daily", day, day);
+      }
+      await buildReport(dev.id, familyId, "weekly", ...lastWeek);
+      if (earlyInMonth) await buildReport(dev.id, familyId, "monthly", ...lastMonth);
+      if (ok) {
+        made++;
+        familiesNotified.add(familyId);
+      }
+    } catch (e) {
+      logger.error(`Reports for device ${dev.id} failed`, e);
     }
   }
   for (const familyId of familiesNotified) {
-    await notifyParents({
-      familyId,
-      type: "dailyReportReady",
-      title: "Daily report ready",
-      body: `The report for ${yesterday} is ready to view.`,
-    }, `report_${familyId}_${yesterday}`);
+    try {
+      await notifyParents({
+        familyId,
+        type: "dailyReportReady",
+        title: "Daily report ready",
+        body: `The report for ${yesterday} is ready to view.`,
+      }, `report_${familyId}_${yesterday}`);
+    } catch (e) {
+      logger.error(`Report alert for family ${familyId} failed`, e);
+    }
   }
   logger.info(`Generated ${made} daily report(s) for ${yesterday}`);
   return made;

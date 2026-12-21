@@ -19,17 +19,22 @@ class DeviceInfoScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final statusAsync = ref.watch(deviceStatusByIdProvider(deviceId));
     final device = ref
-        .watch(devicesProvider)
+        .watch(allDevicesProvider)
         .valueOrNull
         ?.where((d) => d.id == deviceId)
         .firstOrNull;
+    // Only the primary parent may change a live device (the rules enforce
+    // this; the controls are hidden for everyone else and for history).
+    final canAdmin = device != null &&
+        !device.unpaired &&
+        ref.watch(isPrimaryParentProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(device?.deviceName ?? 'Device Info'),
         centerTitle: true,
         actions: [
-          if (device != null)
+          if (canAdmin)
             IconButton(
               tooltip: 'Unpair device',
               icon: const Icon(Icons.link_off),
@@ -47,9 +52,11 @@ class DeviceInfoScreen extends ConsumerWidget {
               _row(context, 'Manufacturer', device?.manufacturer ?? 'Unknown'),
               _row(context, 'Android', device?.androidVersion ?? 'Unknown'),
               _row(context, 'Last seen', device?.lastSeen.timeAgo ?? 'Never'),
+              if (device?.unpaired == true)
+                _row(context, 'Status', 'Unpaired (history only)'),
             ]),
             const SizedBox(height: 12),
-            if (device != null) _syncModeSection(context, ref, device),
+            if (canAdmin) _syncModeSection(context, ref, device),
             const SizedBox(height: 12),
             statusAsync.when(
               loading: () => const Padding(
@@ -122,9 +129,10 @@ class DeviceInfoScreen extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Unpair device?'),
-        content: Text('${device.deviceName} will stop appearing here. '
-            'Its existing history is kept. To monitor it again, pair it with '
-            'your family code.'),
+        content: Text('${device.deviceName} will lose access to your family '
+            'and stop syncing. Its history stays viewable under Archived '
+            'devices.\n\nYour family code will change, so pairing a device '
+            'again needs the new code.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),

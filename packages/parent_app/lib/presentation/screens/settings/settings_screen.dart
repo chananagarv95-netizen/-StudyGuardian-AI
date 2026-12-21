@@ -246,17 +246,25 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
 
-    if (confirm == true) {
-      final uid = ref.read(authStateProvider).valueOrNull?.uid;
-      if (uid != null) {
-        // Must run while still signed in (the rules only let the owner edit
-        // their profile).
-        await PushService.unregisterForUser(uid, ref.read(firestoreServiceProvider));
-      }
-      await ref.read(authServiceProvider).signOut();
-      ref.read(appUnlockedProvider.notifier).state = false;
-      ref.read(selectedDeviceIdProvider.notifier).state = null;
-      // The router redirects to /login when the auth state changes.
+    if (confirm != true) return;
+    // Read everything before awaiting: this screen can be disposed while the
+    // steps below run, and its ref with it.
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    final firestore = ref.read(firestoreServiceProvider);
+    final auth = ref.read(authServiceProvider);
+    final unlocked = ref.read(appUnlockedProvider.notifier);
+    final selected = ref.read(selectedDeviceIdProvider.notifier);
+    // Lock the local session first, so the app is not usable while the
+    // (bounded, possibly offline) push cleanup runs.
+    unlocked.state = false;
+    selected.state = null;
+    try {
+      // Runs while still signed in (only the owner may edit the profile);
+      // each step is time-limited and never throws.
+      if (uid != null) await PushService.unregisterForUser(uid, firestore);
+    } finally {
+      await auth.signOut();
     }
+    // The router redirects to /login when the auth state changes.
   }
 }

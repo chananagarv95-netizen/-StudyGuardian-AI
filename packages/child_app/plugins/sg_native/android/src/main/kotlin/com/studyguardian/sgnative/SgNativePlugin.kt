@@ -115,11 +115,12 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      */
     private fun getUsage(start: Long, end: Long): Map<String, Any> {
         if (!hasUsagePermission()) {
-            return mapOf("apps" to emptyList<Any>(), "unlockCount" to 0, "appSwitchCount" to 0)
+            throw IllegalStateException("Usage Access is unavailable")
         }
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         // Replay earlier events to recover the activity already foreground at start.
-        val events = usm.queryEvents(maxOf(0L, start - 12 * 60 * 60_000L), end)
+        val events = usm.queryEvents(maxOf(0L, start - 24 * 60 * 60_000L), end)
+            ?: throw IllegalStateException("Usage events are unavailable")
         val ev = UsageEvents.Event()
         val ignored = ignoredPackages()
 
@@ -134,6 +135,9 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         var sessionStart = 0L           // when its session began (stretches merged)
         var lastPkg: String? = null     // last package that was in the foreground
         var lastPauseAt = 0L
+        var screenInteractive: Boolean? = null
+        var pendingContinuation: Triple<String, String?, Long>? = null
+        var lastRealResumeAt = -1L
 
         fun close(at: Long) {
             val p = curPkg ?: return
@@ -147,12 +151,29 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             curClass = null
         }
 
+        fun continueActivity(marker: Triple<String, String?, Long>) {
+            val (pkg, activity, t) = marker
+            if (screenInteractive == false || isIgnored(pkg, ignored) || curPkg == pkg) return
+            close(t)
+            curPkg = pkg
+            curClass = activity
+            curStart = t
+            sessionStart = t
+        }
+
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
             val t = ev.timeStamp
+            if (pendingContinuation != null && pendingContinuation!!.third != t) {
+                continueActivity(pendingContinuation!!)
+                pendingContinuation = null
+            }
             when (ev.eventType) {
                 // ACTIVITY_RESUMED (== MOVE_TO_FOREGROUND on older APIs)
                 1 -> {
+                    // A real resume at this timestamp supersedes a rollover marker.
+                    pendingContinuation = null
+                    lastRealResumeAt = t
                     val pkg = ev.packageName ?: continue
                     if (isIgnored(pkg, ignored)) { close(t); continue }
                     if (curPkg == pkg) { curClass = ev.className; continue }
@@ -187,19 +208,35 @@ class SgNativePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 // carries the foreground package when its resume predates the lookback.
                 4 -> {
                     val pkg = ev.packageName ?: continue
-                    if (isIgnored(pkg, ignored) || curPkg == pkg) continue
-                    close(t)
-                    curPkg = pkg
-                    curClass = ev.className
-                    curStart = t
-                    sessionStart = t
+                    if (screenInteractive != false && t != lastRealResumeAt) {
+                        pendingContinuation = Triple(pkg, ev.className, t)
+                    }
                 }
+                15 -> screenInteractive = true
                 // SCREEN_NON_INTERACTIVE: screen off ends the session
-                16 -> close(t)
+                16 -> {
+                    pendingContinuation = null
+                    screenInteractive = false
+                    close(t)
+                }
+                26 -> {
+                    pendingContinuation = null
+                    close(t)
+                    lastPkg = null
+                    screenInteractive = false
+                }
+                27 -> {
+                    pendingContinuation = null
+                    curPkg = null
+                    curClass = null
+                    lastPkg = null
+                    screenInteractive = null
+                }
                 // KEYGUARD_HIDDEN (API 28+): the device was unlocked
                 18 -> if (t >= start) unlocks++
             }
         }
+        pendingContinuation?.let { continueActivity(it) }
         close(minOf(end, System.currentTimeMillis()))
 
         val pm = context.packageManager

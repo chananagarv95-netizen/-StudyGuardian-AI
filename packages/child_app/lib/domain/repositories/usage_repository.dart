@@ -6,7 +6,8 @@ abstract class UsageRepository {
   /// Collects app usage data from the native UsageStatsManager
   /// for the given date and stores it locally.
   Future<({DailyUsageModel usage, int appSwitchCount})> collectDailyUsage(
-      String deviceId, String date);
+      String deviceId, String date,
+      {DateTime? pairedAt});
 
   /// Computes study analytics from the day's usage data.
   StudyAnalyticsModel computeStudyAnalytics(DailyUsageModel usage,

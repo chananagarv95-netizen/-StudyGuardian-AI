@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:shared/models/family_model.dart';
+import 'package:shared/services/firestore_service.dart';
 import '../../../core/di/providers.dart';
 
 /// Device pairing screen with QR code and manual code display.
@@ -56,7 +56,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
       // A code collision makes the pairing_codes write fail (codes are never
       // overwritten), so retry with a fresh code.
       for (var attempt = 0;; attempt++) {
-        final code = _generateCode();
+        final code = FirestoreService.newPairingCode();
         try {
           await firestoreService.createFamily(FamilyModel(
             id: familyId,
@@ -87,15 +87,12 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
     }
   }
 
-  /// 6 characters from an unambiguous alphabet, cryptographically random.
-  String _generateCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final rng = Random.secure();
-    return List.generate(6, (_) => chars[rng.nextInt(chars.length)]).join();
-  }
-
   @override
   Widget build(BuildContext context) {
+    // The family's current code, live: unpairing a device rotates it, and a
+    // stale code on screen would no longer pair anything.
+    final pairingCode =
+        ref.watch(familyProvider).valueOrNull?.pairingCode ?? _pairingCode;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Pair Device'),
@@ -133,7 +130,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: QrImageView(
-                                data: _pairingCode ?? '',
+                                data: pairingCode ?? '',
                                 version: QrVersions.auto,
                                 size: 200,
                                 backgroundColor: Colors.white,
@@ -146,8 +143,8 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                             const SizedBox(height: 12),
                             GestureDetector(
                               onTap: () {
-                                if (_pairingCode != null) {
-                                  Clipboard.setData(ClipboardData(text: _pairingCode!));
+                                if (pairingCode != null) {
+                                  Clipboard.setData(ClipboardData(text: pairingCode));
                                   setState(() => _copied = true);
                                   Future.delayed(const Duration(seconds: 2),
                                       () { if (mounted) setState(() => _copied = false); });
@@ -164,7 +161,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
-                                      _pairingCode ?? '',
+                                      pairingCode ?? '',
                                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                                         fontWeight: FontWeight.bold,
                                         letterSpacing: 8,

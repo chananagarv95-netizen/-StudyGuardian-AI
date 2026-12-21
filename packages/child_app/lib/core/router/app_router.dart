@@ -51,6 +51,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   void bump(_, __) => refresh.value++;
   ref.listen(authStateProvider, bump);
   ref.listen(pairedDeviceIdProvider, bump);
+  ref.listen(pairingReconciliationProvider, bump);
   ref.listen(usagePermissionProvider, bump);
   ref.onDispose(refresh.dispose);
 
@@ -66,6 +67,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (auth.value == null) return goTo('/login');
 
       if (ref.read(pairedDeviceIdProvider) == null) return goTo('/join-family');
+
+      final pairing = ref.read(pairingReconciliationProvider);
+      if (!pairing.hasValue) return goTo('/splash');
 
       final permission = ref.read(usagePermissionProvider);
       if (!permission.hasValue) return goTo('/splash');

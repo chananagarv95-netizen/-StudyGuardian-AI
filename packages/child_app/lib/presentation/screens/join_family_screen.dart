@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'scan_qr_screen.dart';
 import '../../core/di/providers.dart';
 import 'package:shared/utils/logger.dart';
+import 'package:uuid/uuid.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class JoinFamilyScreen extends ConsumerStatefulWidget {
   const JoinFamilyScreen({super.key});
@@ -50,26 +52,53 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
       if (familyId == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('No family uses that code. Check it on the parent app.')),
+            const SnackBar(
+                content: Text(
+                    'No family uses that code. Check it on the parent app.')),
           );
         }
         return;
       }
 
-      final device =
-          await ref.read(deviceRepositoryProvider).registerDevice(user.uid, familyId);
+      final hive = ref.read(hiveServiceProvider);
+      final pendingFamily = hive.getSettings(kPendingFamilyIdKey) as String?;
+      final pendingId = pendingFamily == familyId
+          ? hive.getSettings(kPendingDeviceIdKey) as String?
+          : null;
+      final deviceId = pendingId ?? const Uuid().v4();
+      await hive.saveSettings(kPendingFamilyIdKey, familyId);
+      await hive.saveSettings(kPendingDeviceIdKey, deviceId);
+      var registeredId = deviceId;
+      try {
+        final device = await ref
+            .read(deviceRepositoryProvider)
+            .registerDevice(user.uid, familyId, deviceId: deviceId);
+        registeredId = device.id;
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        // Existing pending IDs reject an overwrite under the device rules.
+        final existing =
+            await ref.read(firestoreServiceProvider).getDevice(deviceId);
+        if (existing == null ||
+            existing.userId != user.uid ||
+            existing.familyId != familyId ||
+            existing.unpaired) rethrow;
+      }
 
       // Persist the pairing; this was never saved before, so nothing synced.
-      final hive = ref.read(hiveServiceProvider);
       await hive.saveSettings(kFamilyIdKey, familyId);
-      await hive.saveSettings(kDeviceIdKey, device.id);
+      await hive.saveSettings(kDeviceIdKey, registeredId);
+      await hive.saveSettings(kPendingDeviceIdKey, null);
+      await hive.saveSettings(kPendingFamilyIdKey, null);
       // The router moves on to permissions / home when this changes.
-      ref.read(pairedDeviceIdProvider.notifier).state = device.id;
+      ref.read(pairedDeviceIdProvider.notifier).state = registeredId;
     } catch (e, st) {
       AppLogger.e('JoinFamily', 'Failed to join family', e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not join the family. Check your connection and try again.')),
+          const SnackBar(
+              content: Text(
+                  'Could not join the family. Check your connection and try again.')),
         );
       }
     } finally {
@@ -87,7 +116,8 @@ class _JoinFamilyScreenState extends ConsumerState<JoinFamilyScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 24),
-            const Icon(Icons.family_restroom, size: 64, color: Color(0xFF6366F1)),
+            const Icon(Icons.family_restroom,
+                size: 64, color: Color(0xFF6366F1)),
             const SizedBox(height: 24),
             const Text(
               'Enter the family code provided on your parent\'s device.',

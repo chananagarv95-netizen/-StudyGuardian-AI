@@ -79,7 +79,9 @@ class DashboardScreen extends ConsumerWidget {
           ? (devicesAsync.isLoading
               ? const Center(child: CircularProgressIndicator())
               : _buildNoPairedDevice(context))
-          : statusAsync.hasValue && statusAsync.value == null
+          : statusAsync.hasValue &&
+                  statusAsync.value == null &&
+                  device?.unpaired != true
           ? _buildWaitingForSync(context, device)
           : RefreshIndicator(
               onRefresh: () async {
@@ -93,6 +95,22 @@ class DashboardScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (device?.unpaired == true) ...[
+                      MaterialBanner(
+                        leading: const Icon(Icons.history),
+                        content: Text('${device!.deviceName} is unpaired. '
+                            'Showing its saved history only.'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => ref
+                                .read(selectedDeviceIdProvider.notifier)
+                                .state = null,
+                            child: const Text('Back to live'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     // Section 1: Device Status Header
                     _buildStatusHeader(context, statusAsync, device),
                     const SizedBox(height: 16),

@@ -33,9 +33,15 @@ class ReportsScreen extends ConsumerWidget {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Error: $e')),
           data: (reports) {
-            final daily = reports.where((r) => r.type == ReportType.daily).toList();
-            final weekly = reports.where((r) => r.type == ReportType.weekly).toList();
-            final monthly = reports.where((r) => r.type == ReportType.monthly).toList();
+            // Newest period first. (Query order is by generatedAt, and the
+            // job re-generates older days, which would jump them ahead.)
+            List<ReportModel> ofType(ReportType t) => reports
+                .where((r) => r.type == t)
+                .toList()
+              ..sort((a, b) => b.startDate.compareTo(a.startDate));
+            final daily = ofType(ReportType.daily);
+            final weekly = ofType(ReportType.weekly);
+            final monthly = ofType(ReportType.monthly);
 
             return RefreshIndicator(
               onRefresh: () => ref.refresh(allReportsProvider.future),

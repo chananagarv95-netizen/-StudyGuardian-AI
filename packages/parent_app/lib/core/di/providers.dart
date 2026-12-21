@@ -92,27 +92,48 @@ final familyProvider = StreamProvider<FamilyModel?>((ref) {
   return ref.watch(firestoreServiceProvider).streamFamilyForParent(uid);
 });
 
-/// Streams all child devices in the family.
-final devicesProvider = StreamProvider<List<DeviceModel>>((ref) {
+/// Streams every device of the family, unpaired ones included (kept for
+/// their history).
+final allDevicesProvider = StreamProvider<List<DeviceModel>>((ref) {
   final family = ref.watch(familyProvider).valueOrNull;
   if (family == null) return Stream.value(const []);
   return ref.watch(firestoreServiceProvider).streamDevicesByFamily(family.id);
 });
 
-/// Auto-selects the first device if none is selected.
+/// Paired (live) child devices. Keeps the AsyncValue shape of the stream.
+final devicesProvider = Provider<AsyncValue<List<DeviceModel>>>((ref) =>
+    ref.watch(allDevicesProvider).whenData(
+        (all) => all.where((d) => !d.unpaired).toList()));
+
+/// Unpaired devices whose history can still be viewed (read-only).
+final archivedDevicesProvider = Provider<List<DeviceModel>>((ref) =>
+    (ref.watch(allDevicesProvider).valueOrNull ?? const [])
+        .where((d) => d.unpaired)
+        .toList());
+
+/// The selected device, or the first paired device. An archived device may
+/// be selected explicitly to browse its history.
 final activeDeviceProvider = Provider<String?>((ref) {
   final selected = ref.watch(selectedDeviceIdProvider);
-  final devices = ref.watch(devicesProvider).valueOrNull ?? const [];
-  // A stale selection (device removed) falls back to the first device.
-  if (selected != null && devices.any((d) => d.id == selected)) return selected;
-  return devices.isEmpty ? null : devices.first.id;
+  final all = ref.watch(allDevicesProvider).valueOrNull ?? const [];
+  // A stale selection (record gone) falls back to the first paired device.
+  if (selected != null && all.any((d) => d.id == selected)) return selected;
+  return all.where((d) => !d.unpaired).firstOrNull?.id;
 });
 
 /// The [DeviceModel] for [activeDeviceProvider].
 final activeDeviceModelProvider = Provider<DeviceModel?>((ref) {
   final id = ref.watch(activeDeviceProvider);
-  final devices = ref.watch(devicesProvider).valueOrNull ?? const [];
-  return devices.where((d) => d.id == id).firstOrNull;
+  final all = ref.watch(allDevicesProvider).valueOrNull ?? const [];
+  return all.where((d) => d.id == id).firstOrNull;
+});
+
+/// Whether the signed-in parent is the family's primary parent (the only
+/// one the rules let administer devices, codes and the family).
+final isPrimaryParentProvider = Provider<bool>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  final family = ref.watch(familyProvider).valueOrNull;
+  return uid != null && family != null && family.primaryParentId == uid;
 });
 
 // ─── Real-time Data Providers ────────────────────────────────────────────────
