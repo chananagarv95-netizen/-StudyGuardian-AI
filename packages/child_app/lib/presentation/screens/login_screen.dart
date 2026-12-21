@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
-import '../../data/repositories/auth_repository_impl.dart';
 import 'package:shared/utils/logger.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -15,30 +13,31 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isLoading = false;
 
-  Future<void> _signInWithGoogle() async {
+  /// Runs [signIn]; the router moves on to pairing once the auth state
+  /// changes, so no navigation happens here.
+  Future<void> _run(Future<void> Function() signIn, String failure) async {
     setState(() => _isLoading = true);
     try {
-      final authService = ref.read(authServiceProvider);
-      final firestoreService = ref.read(firestoreServiceProvider);
-      
-      final authRepo = AuthRepositoryImpl(
-        authService: authService,
-        firestoreService: firestoreService,
-      );
-
-      await authRepo.signInWithGoogle();
-      if (mounted) context.go('/join-family');
+      await signIn();
     } catch (e, st) {
-      AppLogger.e('Login', 'Sign in failed', e, st);
+      AppLogger.e('Login', failure, e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to sign in. Please try again.')),
+          SnackBar(content: Text('$failure. Please try again.')),
         );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
+
+  void _setUpWithCode() => _run(
+      () => ref.read(authRepositoryProvider).signInAnonymously(),
+      'Could not start setup');
+
+  void _signInWithGoogle() => _run(
+      () => ref.read(authRepositoryProvider).signInWithGoogle(),
+      'Google sign-in failed');
 
   @override
   Widget build(BuildContext context) {
@@ -76,11 +75,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               const SizedBox(height: 64),
               if (_isLoading)
                 const Center(child: CircularProgressIndicator())
-              else
+              else ...[
                 ElevatedButton.icon(
-                  onPressed: _signInWithGoogle,
-                  icon: const Icon(Icons.login),
-                  label: const Text('Sign in with Google'),
+                  onPressed: _setUpWithCode,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Set up with family code'),
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     backgroundColor: const Color(0xFF6366F1),
@@ -90,6 +89,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _signInWithGoogle,
+                  icon: const Icon(Icons.login),
+                  label: const Text('Sign in with Google'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Ask your parent to open StudyGuardian AI and tap "Pair Device".',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
+                ),
+              ],
             ],
           ),
         ),

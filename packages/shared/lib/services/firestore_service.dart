@@ -5,6 +5,8 @@
 /// daily_usage, study_analytics, reports, and notifications.
 library;
 
+import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/user_model.dart';
@@ -45,12 +47,18 @@ class FirestoreService {
     try {
       final doc = await _db.collection('users').doc(userId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return UserModel.fromJson(doc.data()!);
+      return UserModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get user $userId',
           e, stackTrace);
       rethrow;
     }
+  }
+
+  /// Streams the user document for [userId] (`null` until it exists).
+  Stream<UserModel?> streamUser(String userId) {
+    return _db.collection('users').doc(userId).snapshots().map(
+        (s) => s.exists ? UserModel.fromFirestore(s) : null);
   }
 
   /// Updates specific fields on the user document for [userId].
@@ -69,14 +77,201 @@ class FirestoreService {
   // Families
   // ===========================================================================
 
-  /// Creates or overwrites a family document at `families/{family.id}`.
+  /// Creates a family document at `families/{family.id}` together with its
+  /// lookup document `pairing_codes/{family.pairingCode}`.
+  ///
+  /// The lookup document is what lets a child device that is not yet a
+  /// family member turn a typed code into a family id (security rules allow
+  /// `get` on a single code but never listing them).
   Future<void> createFamily(FamilyModel family) async {
     try {
-      await _db.collection('families').doc(family.id).set(family.toFirestore());
+      final batch = _db.batch();
+      batch.set(_db.collection('families').doc(family.id), family.toFirestore());
+      batch.set(_db.collection('pairing_codes').doc(family.pairingCode), {
+        'familyId': family.id,
+        'createdBy': family.primaryParentId,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
       AppLogger.i('Firestore', 'Family created: ${family.id}');
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to create family ${family.id}',
           e, stackTrace);
+      rethrow;
+    }
+  }
+
+  /// A fresh 6-character pairing code from an unambiguous alphabet.
+  static String newPairingCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rng = Random.secure();
+    return List.generate(6, (_) => chars[rng.nextInt(chars.length)]).join();
+  }
+
+  /// Adds [childId] to the family whose pairing code is [code].
+  ///
+  /// Returns the family id, or `null` when the code does not exist.
+  Future<String?> joinFamilyByCode(String code, String childId) async {
+    try {
+      final codeDoc =
+          await _db.collection('pairing_codes').doc(code.toUpperCase()).get();
+      final familyId = codeDoc.data()?['familyId'] as String?;
+      if (familyId == null) return null;
+      // An earlier join may have committed before the app stopped (device
+      // not yet registered): resume instead of writing the marker again.
+      final mine = await _db
+          .collection('families')
+          .where('childIds', arrayContains: childId)
+          .get(const GetOptions(source: Source.server));
+      if (mine.docs.any((d) => d.id == familyId)) return familyId;
+      // The joins/{uid} marker and the childIds update must be one write:
+      // the security rules accept the join only together with a newly
+      // created marker under the family's current code.
+      final batch = _db.batch();
+      batch.set(codeDoc.reference.collection('joins').doc(childId), {
+        'joinedAt': FieldValue.serverTimestamp(),
+      });
+      batch.update(_db.collection('families').doc(familyId), {
+        'childIds': FieldValue.arrayUnion([childId]),
+      });
+      await batch.commit();
+      return familyId;
+    } catch (e, stackTrace) {
+      AppLogger.e('Firestore', 'Failed to join family by code', e, stackTrace);
+      rethrow;
+    }
+  }
+
+  /// Streams the first family in which [userId] is a parent (or `null`).
+  Stream<FamilyModel?> streamFamilyForParent(String userId) {
+    return _db
+        .collection('families')
+        .where('parentIds', arrayContains: userId)
+        .limit(1)
+        // Metadata events are needed so the server acknowledgement of a
+        // just-created family is delivered (it may change nothing else).
+        .snapshots(includeMetadataChanges: true)
+        // Skip locally-pending snapshots: right after the parent creates the
+        // family, the cache emits it before the server has it, and queries
+        // gated on membership (devices, notifications) were then rejected
+        // with PERMISSION_DENIED (seen on the emulator).
+        .where((s) => !s.metadata.hasPendingWrites)
+        .map((s) => s.docs.isEmpty ? null : FamilyModel.fromFirestore(s.docs.first))
+        .distinct((a, b) =>
+            a?.id == b?.id &&
+            a?.pairingCode == b?.pairingCode &&
+            a?.childIds.join(',') == b?.childIds.join(','));
+  }
+
+  /// Streams every device registered to [familyId], including unpaired ones
+  /// (kept for their history). A record that fails to decode is skipped so
+  /// one malformed row cannot hide the rest.
+  Stream<List<DeviceModel>> streamDevicesByFamily(String familyId) {
+    return _db
+        .collection('devices')
+        .where('familyId', isEqualTo: familyId)
+        .snapshots()
+        .map((s) => s.docs.expand((d) {
+              try {
+                return [DeviceModel.fromFirestore(d)];
+              } catch (e) {
+                AppLogger.w('Firestore', 'Skipping malformed device ${d.id}: $e');
+                return const <DeviceModel>[];
+              }
+            }).toList());
+  }
+
+  /// Unpairs [device] and revokes its child's access in one write:
+  /// - every active device of that child in the family is marked unpaired
+  ///   (records are kept so parents keep the history),
+  /// - the child is removed from the family,
+  /// - the family's pairing code is rotated, so the removed child cannot
+  ///   rejoin with the old code; pairing again needs the new code.
+  Future<void> unpairDevice(DeviceModel device) async {
+    final family = await getFamily(device.familyId);
+    if (family == null) throw StateError('Family ${device.familyId} not found');
+    final siblings = await _db
+        .collection('devices')
+        .where('familyId', isEqualTo: device.familyId)
+        .get();
+    for (var attempt = 0;; attempt++) {
+      final code = newPairingCode();
+      final batch = _db.batch();
+      for (final d in siblings.docs) {
+        final data = d.data();
+        if (data['userId'] == device.userId && data['unpaired'] != true) {
+          batch.update(d.reference, {'unpaired': true, 'isOnline': false});
+        }
+      }
+      batch.update(_db.collection('families').doc(device.familyId), {
+        'childIds': FieldValue.arrayRemove([device.userId]),
+        'pairingCode': code,
+      });
+      batch.set(_db.collection('pairing_codes').doc(code), {
+        'familyId': device.familyId,
+        'createdBy': family.primaryParentId,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      batch.delete(_db.collection('pairing_codes').doc(family.pairingCode));
+      try {
+        await batch.commit();
+        return;
+      } on FirebaseException catch (e) {
+        // A taken code makes the pairing_codes create fail; try another.
+        if (e.code != 'permission-denied' || attempt >= 2) rethrow;
+      }
+    }
+  }
+
+  /// Tells the parents that Usage Access was turned off on this device.
+  ///
+  /// The security rules accept only this exact shape from a child: an id
+  /// with the reserved `perm_` prefix, fixed wording built from the device
+  /// record's name, and the server's timestamp.
+  Future<void> reportPermissionRevoked({
+    required String deviceId,
+    required String familyId,
+    required String deviceName,
+  }) async {
+    final id = 'perm_${deviceId}_${DateTime.now().millisecondsSinceEpoch}';
+    await _db.collection('notifications').doc(id).set({
+      'familyId': familyId,
+      'type': 'permissionRevoked',
+      'title': 'Usage Access turned off',
+      'body': '$deviceName turned off Usage Access. Monitoring data may be '
+          'incomplete until it is turned back on.',
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+      'timestamp': FieldValue.serverTimestamp(),
+      'read': false,
+    });
+  }
+
+  /// Records that [date] (`yyyy-MM-dd`) was fully collected and uploaded, so
+  /// catch-up after an outage restarts from that day, not from the heartbeat.
+  Future<void> markCollected(String deviceId, String date) async {
+    await _db.collection('devices').doc(deviceId).update({
+      'lastCollectedDate': date,
+    });
+  }
+
+  /// Removes an FCM token from the user's profile (on sign-out), so alerts
+  /// for this family stop reaching the device.
+  Future<void> removeFcmToken(String userId, String token) async {
+    await _db.collection('users').doc(userId).update({
+      'fcmTokens': FieldValue.arrayRemove([token]),
+    });
+  }
+
+  /// Stores an FCM registration token on the user's profile so Cloud
+  /// Functions can push alerts to this device.
+  Future<void> addFcmToken(String userId, String token) async {
+    try {
+      await _db.collection('users').doc(userId).update({
+        'fcmTokens': FieldValue.arrayUnion([token]),
+      });
+    } catch (e, stackTrace) {
+      AppLogger.e('Firestore', 'Failed to save FCM token', e, stackTrace);
       rethrow;
     }
   }
@@ -88,29 +283,9 @@ class FirestoreService {
     try {
       final doc = await _db.collection('families').doc(familyId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return FamilyModel.fromJson(doc.data()!);
+      return FamilyModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get family $familyId',
-          e, stackTrace);
-      rethrow;
-    }
-  }
-
-  /// Finds a family by its unique [code] (pairing code).
-  ///
-  /// Returns `null` if no family with the given pairing code exists.
-  Future<FamilyModel?> getFamilyByPairingCode(String code) async {
-    try {
-      final query = await _db
-          .collection('families')
-          .where('pairingCode', isEqualTo: code)
-          .limit(1)
-          .get();
-
-      if (query.docs.isEmpty) return null;
-      return FamilyModel.fromJson(query.docs.first.data());
-    } catch (e, stackTrace) {
-      AppLogger.e('Firestore', 'Failed to get family by pairing code',
           e, stackTrace);
       rethrow;
     }
@@ -138,7 +313,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => FamilyModel.fromJson(doc.data()))
+          .map((doc) => FamilyModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get families for user $userId',
@@ -156,7 +331,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => FamilyModel.fromJson(doc.data()))
+          .map((doc) => FamilyModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get families for child $userId',
@@ -218,7 +393,7 @@ class FirestoreService {
     try {
       final doc = await _db.collection('devices').doc(deviceId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return DeviceModel.fromJson(doc.data()!);
+      return DeviceModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get device $deviceId',
           e, stackTrace);
@@ -235,7 +410,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => DeviceModel.fromJson(doc.data()))
+          .map((doc) => DeviceModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get devices for family $familyId',
@@ -298,7 +473,7 @@ class FirestoreService {
       final doc =
           await _db.collection('device_status').doc(deviceId).get();
       if (!doc.exists || doc.data() == null) return null;
-      return DeviceStatusModel.fromJson(doc.data()!);
+      return DeviceStatusModel.fromFirestore(doc);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get device status for $deviceId',
           e, stackTrace);
@@ -316,7 +491,7 @@ class FirestoreService {
         .snapshots()
         .map((snapshot) {
       if (!snapshot.exists || snapshot.data() == null) return null;
-      return DeviceStatusModel.fromJson(snapshot.data()!);
+      return DeviceStatusModel.fromFirestore(snapshot);
     }).handleError((Object e, StackTrace stackTrace) {
       AppLogger.e('Firestore', 'Error streaming device status for $deviceId',
           e, stackTrace);
@@ -347,15 +522,38 @@ class FirestoreService {
   Future<DailyUsageModel?> getDailyUsage(
       String deviceId, String date) async {
     try {
-      final docId = '${deviceId}_$date';
-      final doc = await _db.collection('daily_usage').doc(docId).get();
-      if (!doc.exists || doc.data() == null) return null;
-      return DailyUsageModel.fromJson(doc.data()!);
+      final q = await _dayQuery('daily_usage', deviceId, date).get();
+      return q.docs.isEmpty ? null : DailyUsageModel.fromFirestore(q.docs.first);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get daily usage for $deviceId on $date',
           e, stackTrace);
       rethrow;
     }
+  }
+
+  /// One device's document for one day, as a query: a missing document then
+  /// reads as an empty result. (A direct get/listen on a missing doc is
+  /// denied, because the rules authorize via the doc's own deviceId, and a
+  /// denied listener never recovers.)
+  Query<Map<String, dynamic>> _dayQuery(
+          String collection, String deviceId, String date) =>
+      _db
+          .collection(collection)
+          .where('deviceId', isEqualTo: deviceId)
+          .where('date', isEqualTo: date)
+          .limit(1);
+
+  /// Streams the daily usage document for [deviceId] on [date] (`yyyy-MM-dd`).
+  Stream<DailyUsageModel?> streamDailyUsage(String deviceId, String date) {
+    return _dayQuery('daily_usage', deviceId, date).snapshots().map((s) =>
+        s.docs.isEmpty ? null : DailyUsageModel.fromFirestore(s.docs.first));
+  }
+
+  /// Streams the study analytics document for [deviceId] on [date].
+  Stream<StudyAnalyticsModel?> streamDailyAnalytics(
+      String deviceId, String date) {
+    return _dayQuery('study_analytics', deviceId, date).snapshots().map((s) =>
+        s.docs.isEmpty ? null : StudyAnalyticsModel.fromFirestore(s.docs.first));
   }
 
   /// Returns daily usage documents for [deviceId] within the inclusive
@@ -377,7 +575,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => DailyUsageModel.fromJson(doc.data()))
+          .map((doc) => DailyUsageModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get usage for $deviceId ($startDate – $endDate)', e, stackTrace);
@@ -412,11 +610,8 @@ class FirestoreService {
   Future<StudyAnalyticsModel?> getDailyAnalytics(
       String deviceId, String date) async {
     try {
-      final docId = '${deviceId}_$date';
-      final doc =
-          await _db.collection('study_analytics').doc(docId).get();
-      if (!doc.exists || doc.data() == null) return null;
-      return StudyAnalyticsModel.fromJson(doc.data()!);
+      final q = await _dayQuery('study_analytics', deviceId, date).get();
+      return q.docs.isEmpty ? null : StudyAnalyticsModel.fromFirestore(q.docs.first);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get study analytics for $deviceId on $date', e, stackTrace);
       rethrow;
@@ -442,7 +637,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => StudyAnalyticsModel.fromJson(doc.data()))
+          .map((doc) => StudyAnalyticsModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get analytics for $deviceId ($startDate – $endDate)', e, stackTrace);
@@ -540,7 +735,7 @@ class FirestoreService {
           .get();
 
       return query.docs
-          .map((doc) => NotificationModel.fromJson(doc.data()))
+          .map((doc) => NotificationModel.fromFirestore(doc))
           .toList();
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get notifications for family $familyId', e, stackTrace);
@@ -593,7 +788,7 @@ class FirestoreService {
         .orderBy('timestamp', descending: true)
         .snapshots()
         .map((snapshot) => snapshot.docs
-            .map((doc) => NotificationModel.fromJson(doc.data()))
+            .map((doc) => NotificationModel.fromFirestore(doc))
             .toList())
         .handleError((Object e, StackTrace stackTrace) {
       AppLogger.e('Firestore', 'Error streaming notifications for family $familyId', e, stackTrace);
@@ -665,11 +860,17 @@ class FirestoreService {
   // ===========================================================================
 
   /// Fetches a single report by its [reportId].
-  Future<ReportModel?> getReport(String reportId) async {
+  Future<ReportModel?> getReport(String deviceId, String reportId) async {
     try {
-      final doc = await _db.collection('reports').doc(reportId).get();
-      if (!doc.exists) return null;
-      return ReportModel.fromFirestore(doc);
+      // Device-scoped query: a missing report is an empty result, not a
+      // permission error.
+      final q = await _db
+          .collection('reports')
+          .where('deviceId', isEqualTo: deviceId)
+          .where(FieldPath.documentId, isEqualTo: reportId)
+          .limit(1)
+          .get();
+      return q.docs.isEmpty ? null : ReportModel.fromFirestore(q.docs.first);
     } catch (e, stackTrace) {
       AppLogger.e('Firestore', 'Failed to get report $reportId', e, stackTrace);
       rethrow;

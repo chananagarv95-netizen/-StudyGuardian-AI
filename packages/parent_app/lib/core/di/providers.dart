@@ -56,14 +56,15 @@ final authStateProvider = StreamProvider<User?>((ref) {
 });
 
 /// Fetches the current user's profile document from Firestore.
-final currentUserProvider = FutureProvider<UserModel?>((ref) async {
-  final authState = ref.watch(authStateProvider);
-  final user = authState.valueOrNull;
-  if (user == null) return null;
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getUser(user.uid);
+final currentUserProvider = StreamProvider<UserModel?>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  if (uid == null) return Stream.value(null);
+  return ref.watch(firestoreServiceProvider).streamUser(uid);
 });
+
+/// False until the parent passes the PIN / biometric gate in this session.
+/// Only consulted when a PIN is set.
+final appUnlockedProvider = StateProvider<bool>((ref) => false);
 
 // ─── Selection Providers ─────────────────────────────────────────────────────
 
@@ -83,50 +84,72 @@ final currentParentRoleProvider = Provider<ParentRole?>((ref) {
 
 // ─── Family & Device Providers ───────────────────────────────────────────────
 
-/// Fetches the current user's family.
-final familyProvider = FutureProvider<FamilyModel?>((ref) async {
-  final user = ref.watch(currentUserProvider).valueOrNull;
-  if (user == null) return null;
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-
-  // Search for families where user is a parent
-  final families = await firestoreService.getFamiliesForUser(user.id);
-  if (families.isEmpty) return null;
-  return families.first;
+/// Streams the current user's family (live, so a newly created family or a
+/// child joining shows up without a restart).
+final familyProvider = StreamProvider<FamilyModel?>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  if (uid == null) return Stream.value(null);
+  return ref.watch(firestoreServiceProvider).streamFamilyForParent(uid);
 });
 
-/// Lists all child devices in the family.
-final devicesProvider = FutureProvider<List<DeviceModel>>((ref) async {
+/// Streams every device of the family, unpaired ones included (kept for
+/// their history).
+final allDevicesProvider = StreamProvider<List<DeviceModel>>((ref) {
   final family = ref.watch(familyProvider).valueOrNull;
-  if (family == null) return [];
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getDevicesByFamily(family.id);
+  if (family == null) return Stream.value(const []);
+  return ref.watch(firestoreServiceProvider).streamDevicesByFamily(family.id);
 });
 
-/// Auto-selects the first device if none is selected.
+/// Paired (live) child devices. Keeps the AsyncValue shape of the stream.
+final devicesProvider = Provider<AsyncValue<List<DeviceModel>>>((ref) =>
+    ref.watch(allDevicesProvider).whenData(
+        (all) => all.where((d) => !d.unpaired).toList()));
+
+/// Unpaired devices whose history can still be viewed (read-only).
+final archivedDevicesProvider = Provider<List<DeviceModel>>((ref) =>
+    (ref.watch(allDevicesProvider).valueOrNull ?? const [])
+        .where((d) => d.unpaired)
+        .toList());
+
+/// The selected device, or the first paired device. An archived device may
+/// be selected explicitly to browse its history.
 final activeDeviceProvider = Provider<String?>((ref) {
   final selected = ref.watch(selectedDeviceIdProvider);
-  if (selected != null) return selected;
+  final all = ref.watch(allDevicesProvider).valueOrNull ?? const [];
+  // A stale selection (record gone) falls back to the first paired device.
+  if (selected != null && all.any((d) => d.id == selected)) return selected;
+  return all.where((d) => !d.unpaired).firstOrNull?.id;
+});
 
-  final devices = ref.watch(devicesProvider).valueOrNull;
-  if (devices != null && devices.isNotEmpty) {
-    return devices.first.id;
-  }
-  return null;
+/// The [DeviceModel] for [activeDeviceProvider].
+final activeDeviceModelProvider = Provider<DeviceModel?>((ref) {
+  final id = ref.watch(activeDeviceProvider);
+  final all = ref.watch(allDevicesProvider).valueOrNull ?? const [];
+  return all.where((d) => d.id == id).firstOrNull;
+});
+
+/// Whether the signed-in parent is the family's primary parent (the only
+/// one the rules let administer devices, codes and the family).
+final isPrimaryParentProvider = Provider<bool>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  final family = ref.watch(familyProvider).valueOrNull;
+  return uid != null && family != null && family.primaryParentId == uid;
 });
 
 // ─── Real-time Data Providers ────────────────────────────────────────────────
+
+/// Streams the real-time status of one device.
+final deviceStatusByIdProvider =
+    StreamProvider.family<DeviceStatusModel?, String>((ref, deviceId) {
+  return ref.watch(firestoreServiceProvider).streamDeviceStatus(deviceId);
+});
 
 /// Streams the selected device's real-time status.
 final deviceStatusStreamProvider =
     StreamProvider<DeviceStatusModel?>((ref) {
   final deviceId = ref.watch(activeDeviceProvider);
   if (deviceId == null) return Stream.value(null);
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.streamDeviceStatus(deviceId);
+  return ref.watch(firestoreServiceProvider).streamDeviceStatus(deviceId);
 });
 
 /// Streams notifications for the family.
@@ -147,14 +170,12 @@ final unreadCountProvider = Provider<int>((ref) {
 
 // ─── Usage & Analytics Providers ─────────────────────────────────────────────
 
-/// Fetches today's usage data for the selected device.
+/// Streams one day's usage for the selected device (`date` is yyyy-MM-dd).
 final dailyUsageProvider =
-    FutureProvider.family<DailyUsageModel?, String>((ref, date) async {
+    StreamProvider.family<DailyUsageModel?, String>((ref, date) {
   final deviceId = ref.watch(activeDeviceProvider);
-  if (deviceId == null) return null;
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getDailyUsage(deviceId, date);
+  if (deviceId == null) return Stream.value(null);
+  return ref.watch(firestoreServiceProvider).streamDailyUsage(deviceId, date);
 });
 
 /// Fetches usage for a date range.
@@ -168,14 +189,21 @@ final usageRangeProvider = FutureProvider.family<List<DailyUsageModel>,
       deviceId, range.startDate, range.endDate);
 });
 
-/// Fetches today's study analytics for the selected device.
+/// Streams one day's study analytics for the selected device.
 final studyAnalyticsProvider =
-    FutureProvider.family<StudyAnalyticsModel?, String>((ref, date) async {
+    StreamProvider.family<StudyAnalyticsModel?, String>((ref, date) {
   final deviceId = ref.watch(activeDeviceProvider);
-  if (deviceId == null) return null;
+  if (deviceId == null) return Stream.value(null);
+  return ref.watch(firestoreServiceProvider).streamDailyAnalytics(deviceId, date);
+});
 
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getDailyAnalytics(deviceId, date);
+/// Study analytics for a date range (used by the week/month views).
+final analyticsRangeProvider = FutureProvider.family<List<StudyAnalyticsModel>,
+    ({String startDate, String endDate})>((ref, range) async {
+  final deviceId = ref.watch(activeDeviceProvider);
+  if (deviceId == null) return [];
+  return ref.watch(firestoreServiceProvider)
+      .getAnalyticsForDateRange(deviceId, range.startDate, range.endDate);
 });
 
 /// Fetches reports for the selected device.

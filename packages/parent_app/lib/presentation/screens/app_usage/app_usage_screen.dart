@@ -97,7 +97,7 @@ class _AppUsageScreenState extends ConsumerState<AppUsageScreen> {
                       ),
                       const SizedBox(height: 16),
                       // Pie chart
-                      SectionHeader(title: 'Category Breakdown'),
+                      SectionHeader(title: 'Category Breakdown', actionText: 'Details', onAction: () => context.push('/category-usage')),
                       GlassCard(child: CategoryPieChart(data: categoryMap, size: 180)),
                       const SizedBox(height: 16),
                       // Category filter
@@ -120,7 +120,7 @@ class _AppUsageScreenState extends ConsumerState<AppUsageScreen> {
                         usageMinutes: app.foregroundTime,
                         totalMinutes: usage.totalScreenTime,
                         openCount: app.openCount,
-                        onTap: () => context.push('/usage/detail/${app.packageName}'),
+                        onTap: () => context.push('/usage/detail/${app.packageName}?date=$_selectedDate'),
                       )),
                     ],
                   ),

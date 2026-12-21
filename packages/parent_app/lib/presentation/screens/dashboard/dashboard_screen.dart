@@ -4,6 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shared/utils/duration_utils.dart';
 import 'package:shared/models/app_usage_model.dart';
+import 'package:shared/models/daily_usage_model.dart';
+import 'package:shared/models/device_model.dart';
+import 'package:shared/models/device_status_model.dart';
+import 'package:shared/models/study_analytics_model.dart';
+import '../../../core/utils/extensions.dart';
 import '../../../core/di/providers.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/animated_stat_card.dart';
@@ -23,6 +28,7 @@ class DashboardScreen extends ConsumerWidget {
     final deviceId = ref.watch(activeDeviceProvider);
     final statusAsync = ref.watch(deviceStatusStreamProvider);
     final devicesAsync = ref.watch(devicesProvider);
+    final device = ref.watch(activeDeviceModelProvider);
     final unreadCount = ref.watch(unreadCountProvider);
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final usageAsync = ref.watch(dailyUsageProvider(today));
@@ -40,6 +46,7 @@ class DashboardScreen extends ConsumerWidget {
               return PopupMenuButton<String>(
                 icon: const Icon(Icons.tablet_android),
                 tooltip: 'Select Device',
+                initialValue: deviceId,
                 onSelected: (id) => ref.read(selectedDeviceIdProvider.notifier).state = id,
                 itemBuilder: (_) => devices.map((d) => PopupMenuItem(
                   value: d.id,
@@ -69,7 +76,13 @@ class DashboardScreen extends ConsumerWidget {
         ],
       ),
       body: deviceId == null
-          ? _buildNoPairedDevice(context)
+          ? (devicesAsync.isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : _buildNoPairedDevice(context))
+          : statusAsync.hasValue &&
+                  statusAsync.value == null &&
+                  device?.unpaired != true
+          ? _buildWaitingForSync(context, device)
           : RefreshIndicator(
               onRefresh: () async {
                 ref.invalidate(deviceStatusStreamProvider);
@@ -82,8 +95,24 @@ class DashboardScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (device?.unpaired == true) ...[
+                      MaterialBanner(
+                        leading: const Icon(Icons.history),
+                        content: Text('${device!.deviceName} is unpaired. '
+                            'Showing its saved history only.'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => ref
+                                .read(selectedDeviceIdProvider.notifier)
+                                .state = null,
+                            child: const Text('Back to live'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     // Section 1: Device Status Header
-                    _buildStatusHeader(context, ref, statusAsync, devicesAsync),
+                    _buildStatusHeader(context, statusAsync, device),
                     const SizedBox(height: 16),
 
                     // Section 2: Quick Stats Grid
@@ -134,12 +163,37 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildStatusHeader(BuildContext context, WidgetRef ref, dynamic statusAsync, dynamic devicesAsync) {
+  Widget _buildWaitingForSync(BuildContext context, DeviceModel? device) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 24),
+            Text('Waiting for first sync from ${device?.deviceName ?? 'the child device'}',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text('Open StudyGuardian Child on that device and grant the requested permissions. '
+                'Data appears here automatically.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusHeader(BuildContext context,
+      AsyncValue<DeviceStatusModel?> statusAsync, DeviceModel? device) {
     return statusAsync.when(
       data: (status) {
         if (status == null) return const ShimmerCard(height: 100);
-        final device = devicesAsync.valueOrNull?.firstOrNull;
         return GlassCard(
+          onTap: device == null ? null : () => context.push('/device-info/${device.id}'),
           gradientColors: [
             const Color(0xFF6366F1).withValues(alpha: 0.15),
             const Color(0xFF8B5CF6).withValues(alpha: 0.08),
@@ -179,8 +233,7 @@ class DashboardScreen extends ConsumerWidget {
                 children: [
                   BatteryIndicator(percentage: status.battery, isCharging: status.isCharging),
                   const Spacer(),
-                  if (status.updatedAt != null)
-                    Text('Updated ${status.updatedAt!.timeAgo}',
+                  Text('Updated ${status.updatedAt.timeAgo}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4))),
                 ],
@@ -194,7 +247,11 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildQuickStats(BuildContext context, dynamic statusAsync, dynamic usageAsync, dynamic analyticsAsync) {
+  Widget _buildQuickStats(
+      BuildContext context,
+      AsyncValue<DeviceStatusModel?> statusAsync,
+      AsyncValue<DailyUsageModel?> usageAsync,
+      AsyncValue<StudyAnalyticsModel?> analyticsAsync) {
     final status = statusAsync.valueOrNull;
     final usage = usageAsync.valueOrNull;
     final analytics = analyticsAsync.valueOrNull;
@@ -205,7 +262,9 @@ class DashboardScreen extends ConsumerWidget {
       physics: const NeverScrollableScrollPhysics(),
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
-      childAspectRatio: 1.35,
+      // Taller cells: at 1.35 the stat cards overflowed by 12 px on a
+      // 1080x2400 phone (seen on the emulator).
+      childAspectRatio: 1.15,
       children: [
         AnimatedStatCard(
           icon: Icons.phone_android,
@@ -238,14 +297,18 @@ class DashboardScreen extends ConsumerWidget {
         AnimatedStatCard(
           icon: Icons.apps,
           label: 'Current App',
-          value: status?.foregroundApp?.split('.')?.last ?? 'None',
+          value: (status?.foregroundApp.isNotEmpty ?? false)
+              ? status!.foregroundApp.replaceAll(RegExp(r'\.debug$'), '').split('.').last
+              : 'None',
           color: const Color(0xFF14B8A6),
           index: 4,
         ),
         AnimatedStatCard(
           icon: status?.wifiConnected == true ? Icons.wifi : Icons.wifi_off,
           label: 'WiFi',
-          value: status?.wifiConnected == true ? (status?.wifiSSID ?? 'Connected') : 'Disconnected',
+          value: status?.wifiConnected == true
+              ? (_ssid(status!.wifiSSID) ?? 'Connected')
+              : 'Disconnected',
           color: const Color(0xFF06B6D4),
           index: 5,
         ),
@@ -253,7 +316,14 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildStudyProgress(BuildContext context, dynamic analyticsAsync) {
+  /// Android reports `<unknown ssid>` (quoted) without location permission.
+  String? _ssid(String raw) {
+    final s = raw.replaceAll('"', '');
+    return s.isEmpty || s == '<unknown ssid>' ? null : s;
+  }
+
+  Widget _buildStudyProgress(
+      BuildContext context, AsyncValue<StudyAnalyticsModel?> analyticsAsync) {
     final analytics = analyticsAsync.valueOrNull;
     return GlassCard(
       child: Column(
@@ -269,7 +339,7 @@ class DashboardScreen extends ConsumerWidget {
               ScoreGauge(score: analytics?.distractionScore ?? 0, label: 'Distract', color: const Color(0xFFEF4444), size: 85),
             ],
           ),
-          if (analytics?.aiSummary != null && analytics!.aiSummary.isNotEmpty) ...[
+          if (analytics != null && analytics.aiSummary.isNotEmpty) ...[
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(14),
@@ -300,7 +370,8 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildDeviceHealth(BuildContext context, dynamic statusAsync) {
+  Widget _buildDeviceHealth(
+      BuildContext context, AsyncValue<DeviceStatusModel?> statusAsync) {
     final status = statusAsync.valueOrNull;
     if (status == null) return const ShimmerCard(height: 130);
 
@@ -321,7 +392,7 @@ class DashboardScreen extends ConsumerWidget {
               'of ${(status.ramTotal / 1073741824).toStringAsFixed(1)} GB',
               const Color(0xFF8B5CF6)),
           _healthCard(context, Icons.wifi, 'Network',
-              status.wifiSSID.isNotEmpty ? status.wifiSSID : 'N/A',
+              _ssid(status.wifiSSID) ?? 'N/A',
               status.networkType,
               const Color(0xFF14B8A6)),
         ],
@@ -354,9 +425,9 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildTopApps(BuildContext context, WidgetRef ref, dynamic usageAsync) {
-    final usage = usageAsync.valueOrNull;
-    final List<AppUsageModel> apps = (usage?.apps as List<AppUsageModel>?) ?? [];
+  Widget _buildTopApps(BuildContext context, WidgetRef ref,
+      AsyncValue<DailyUsageModel?> usageAsync) {
+    final List<AppUsageModel> apps = usageAsync.valueOrNull?.apps ?? [];
     final sorted = List<AppUsageModel>.of(apps)..sort((a, b) => b.foregroundTime.compareTo(a.foregroundTime));
     final top5 = sorted.take(5).toList();
 

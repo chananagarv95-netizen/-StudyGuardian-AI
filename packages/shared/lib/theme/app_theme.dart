@@ -149,7 +149,9 @@ class AppTheme {
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
-        shape: CircleBorder(),
+        // Stadium = a circle for regular FABs and a pill for extended ones
+        // (CircleBorder squeezed "Add Device" into a circle).
+        shape: StadiumBorder(),
       ),
 
       // -- Divider --
@@ -296,7 +298,9 @@ class AppTheme {
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
-        shape: CircleBorder(),
+        // Stadium = a circle for regular FABs and a pill for extended ones
+        // (CircleBorder squeezed "Add Device" into a circle).
+        shape: StadiumBorder(),
       ),
 
       // -- Divider --

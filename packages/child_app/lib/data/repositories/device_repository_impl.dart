@@ -14,13 +14,14 @@ class DeviceRepositoryImpl implements DeviceRepository {
       : _firestoreService = firestoreService;
 
   @override
-  Future<DeviceModel> registerDevice(String userId, String familyId) async {
+  Future<DeviceModel> registerDevice(String userId, String familyId,
+      {String? deviceId}) async {
     try {
       final deviceInfo = DeviceInfoPlugin();
       final androidInfo = await deviceInfo.androidInfo;
 
       final device = DeviceModel(
-        id: const Uuid().v4(),
+        id: deviceId ?? const Uuid().v4(),
         userId: userId,
         familyId: familyId,
         deviceName: androidInfo.model,

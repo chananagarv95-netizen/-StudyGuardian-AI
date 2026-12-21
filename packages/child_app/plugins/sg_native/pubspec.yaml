@@ -1,0 +1,19 @@
+name: sg_native
+description: StudyGuardian child-device native services (usage stats, device status, monitoring service). Local plugin so it is registered in WorkManager's background engine too.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.studyguardian.sgnative
+        pluginClass: SgNativePlugin

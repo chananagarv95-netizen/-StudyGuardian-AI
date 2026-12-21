@@ -111,7 +111,7 @@ class MonthlyTrendChart extends StatelessWidget {
           ),
           borderData: FlBorderData(show: false),
           minY: 0,
-          maxY: maxVal * 1.1,
+          maxY: maxVal > 0 ? maxVal * 1.1 : 1,
           lineBarsData: [
             LineChartBarData(
               spots: List.generate(

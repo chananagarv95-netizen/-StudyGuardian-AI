@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:shared/services/firebase_service.dart';
 import 'package:shared/services/hive_service.dart';
 import 'app.dart';
+import 'core/services/push_service.dart';
 
-/// Global notification plugin instance.
-final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
-    FlutterLocalNotificationsPlugin();
+/// Background pushes with a `notification` payload are displayed by Android
+/// itself; this handler only has to exist (and be an entry point).
+@pragma('vm:entry-point')
+Future<void> _onBackgroundMessage(RemoteMessage message) async {}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,12 +22,13 @@ Future<void> main() async {
   await Hive.initFlutter();
   await HiveService().initialize();
 
-  // Initialize local notifications
-  const AndroidInitializationSettings androidSettings =
-      AndroidInitializationSettings('@mipmap/ic_launcher');
-  const InitializationSettings initSettings =
-      InitializationSettings(android: androidSettings);
-  await flutterLocalNotificationsPlugin.initialize(initSettings);
+  // Notification channel + foreground display of pushes
+  FirebaseMessaging.onBackgroundMessage(_onBackgroundMessage);
+  try {
+    await PushService.init();
+  } catch (e) {
+    debugPrint('Push init failed: $e');
+  }
 
   // Global error handling
   FlutterError.onError = (details) {

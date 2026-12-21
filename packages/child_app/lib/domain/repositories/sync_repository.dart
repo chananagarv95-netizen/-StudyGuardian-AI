@@ -1,14 +1,11 @@
-/// Abstract repository for data synchronization between local and remote.
+import 'package:shared/models/performance_mode.dart';
+
+/// Repository contract for syncing this device's data to Firestore.
 abstract class SyncRepository {
-  /// Runs a full sync cycle: collect data, store locally, push to Firestore.
-  Future<void> runFullSync(String deviceId);
-
-  /// Pushes all pending local items to Firestore.
-  Future<void> pushPendingItems();
-
-  /// Returns the number of items waiting to be synced.
-  int getPendingCount();
-
-  /// Clears the pending sync queue after successful upload.
-  Future<void> clearPendingQueue();
+  /// Uploads device status, today's usage and analytics for [deviceId] and
+  /// returns the sync mode the parent has chosen for this device.
+  ///
+  /// Throws on failure; the caller (WorkManager / the app) retries later.
+  /// Firestore's offline cache keeps writes made while offline.
+  Future<PerformanceMode> runFullSync(String deviceId);
 }

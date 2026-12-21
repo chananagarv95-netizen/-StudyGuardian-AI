@@ -11,32 +11,34 @@ class PlatformChannelService {
   static const String _tag = 'PlatformChannel';
 
   /// The method channel used for all native communication.
-  final MethodChannel _channel =
-      const MethodChannel(kPlatformChannelName);
+  final MethodChannel _channel = const MethodChannel(kPlatformChannelName);
 
   // ===========================================================================
   // Usage Stats
   // ===========================================================================
 
-  /// Queries native UsageStatsManager for app usage data in the given range.
+  /// Replays Android usage events for [startTime, endTime) (epoch ms).
   ///
-  /// [startTime] and [endTime] are epoch milliseconds.
-  /// Returns a list of per-app usage maps, or an empty list on failure.
-  Future<List<Map<String, dynamic>>> getUsageStats(
-      int startTime, int endTime) async {
+  /// Returns `{apps: [{packageName, appName, foregroundTime, openCount,
+  /// longestSession, backgroundTime}], unlockCount, appSwitchCount}` with
+  /// times in minutes. Throws when collection is unavailable.
+  Future<UsageSnapshot> getUsageStats(int startTime, int endTime) async {
     try {
-      final result = await _channel.invokeMethod<List<dynamic>>(
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         kMethodGetUsageStats,
         {'startTime': startTime, 'endTime': endTime},
       );
-
-      if (result == null) return [];
-      return result
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      if (result == null) throw StateError('Usage collection returned no data');
+      return UsageSnapshot(
+        apps: (result['apps'] as List? ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
+        unlockCount: (result['unlockCount'] as num?)?.toInt() ?? 0,
+        appSwitchCount: (result['appSwitchCount'] as num?)?.toInt() ?? 0,
+      );
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to get usage stats', e, st);
-      return [];
+      rethrow;
     }
   }
 
@@ -123,8 +125,8 @@ class PlatformChannelService {
   /// Checks whether the foreground service is currently running.
   Future<bool> isForegroundServiceRunning() async {
     try {
-      final result = await _channel
-          .invokeMethod<bool>(kMethodIsForegroundServiceRunning);
+      final result =
+          await _channel.invokeMethod<bool>(kMethodIsForegroundServiceRunning);
       return result ?? false;
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to check foreground service status', e, st);
@@ -165,16 +167,27 @@ class PlatformChannelService {
   /// Returns metadata for all installed applications.
   Future<List<Map<String, dynamic>>> getInstalledApps() async {
     try {
-      final result = await _channel
-          .invokeMethod<List<dynamic>>(kMethodGetInstalledApps);
+      final result =
+          await _channel.invokeMethod<List<dynamic>>(kMethodGetInstalledApps);
 
       if (result == null) return [];
-      return result
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      return result.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } on PlatformException catch (e, st) {
       AppLogger.e(_tag, 'Failed to get installed apps', e, st);
       return [];
     }
   }
+}
+
+/// One window of usage data from the native side.
+class UsageSnapshot {
+  final List<Map<String, dynamic>> apps;
+  final int unlockCount;
+  final int appSwitchCount;
+
+  const UsageSnapshot({
+    this.apps = const [],
+    this.unlockCount = 0,
+    this.appSwitchCount = 0,
+  });
 }

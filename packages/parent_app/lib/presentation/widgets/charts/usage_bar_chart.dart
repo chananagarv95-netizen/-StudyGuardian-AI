@@ -33,7 +33,7 @@ class TopAppsBarChart extends StatelessWidget {
       child: BarChart(
         BarChartData(
           alignment: BarChartAlignment.spaceAround,
-          maxY: maxVal * 1.2,
+          maxY: maxVal > 0 ? maxVal * 1.2 : 1,
           barTouchData: BarTouchData(
             touchTooltipData: BarTouchTooltipData(
               getTooltipColor: (_) =>

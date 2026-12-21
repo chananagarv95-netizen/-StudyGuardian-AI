@@ -1,77 +1,66 @@
 import 'package:workmanager/workmanager.dart';
-import 'package:shared/services/hive_service.dart';
 import 'package:shared/models/performance_mode.dart';
+import 'package:shared/services/firestore_service.dart';
 import 'package:shared/utils/logger.dart';
 
-/// WorkManager service for scheduling and handling periodic background sync.
+import '../../data/repositories/sync_repository_impl.dart';
+import 'platform_channel_service.dart';
+
+/// Schedules and runs the background sync.
 ///
-/// The child app registers a periodic task that runs every 15 minutes
-/// to sync collected usage and device data to Firebase Firestore.
+/// The device id and the registered mode travel in the task's inputData so
+/// the background isolate never has to open Hive (Hive boxes must not be
+/// opened by two isolates at once).
 class WorkManagerService {
   static const String _tag = 'WorkManager';
 
-  /// Unique task name for the periodic sync job.
   static const String syncTaskName = 'com.studyguardian.child.sync';
-
-  /// Unique task name for a one-time immediate sync.
   static const String immediateSyncTaskName =
       'com.studyguardian.child.immediateSync';
 
-  /// Registers the periodic background sync task.
+  /// Android never runs periodic work more often than this.
+  static const Duration minPeriodic = Duration(minutes: 15);
+
+  /// Registers (or updates) the periodic sync for [deviceId].
   ///
-  /// The [mode] controls how frequently syncs occur:
-  /// - [PerformanceMode.eco]: every 60 minutes
-  /// - [PerformanceMode.balanced]: every 15 minutes (default)
-  /// - [PerformanceMode.live]: every 3 minutes
-  ///
-  /// Android may batch or delay execution depending on Doze mode
-  /// and battery optimization settings.
+  /// [PerformanceMode.live] asks for 3 minutes but WorkManager's floor is 15;
+  /// faster syncing in live mode happens only while the app is open (see
+  /// MonitoringController).
   static Future<void> registerPeriodicSync({
+    required String deviceId,
     PerformanceMode mode = PerformanceMode.balanced,
   }) async {
+    final frequency =
+        mode.syncInterval < minPeriodic ? minPeriodic : mode.syncInterval;
     try {
       await Workmanager().registerPeriodicTask(
         syncTaskName,
         syncTaskName,
-        frequency: mode.syncInterval,
-        constraints: Constraints(
-          networkType: NetworkType.connected,
-        ),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
+        frequency: frequency,
+        inputData: {'deviceId': deviceId, 'mode': mode.name},
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         backoffPolicy: BackoffPolicy.exponential,
         backoffPolicyDelay: const Duration(minutes: 1),
         tag: 'studyguardian_sync',
       );
-      AppLogger.i(
-        _tag,
-        'Periodic sync registered (${mode.displayName}, '
-            'every ${mode.syncInterval.inMinutes} min)',
-      );
+      AppLogger.i(_tag,
+          'Periodic sync registered (${mode.displayName}, every ${frequency.inMinutes} min)');
     } catch (e, st) {
       AppLogger.e(_tag, 'Failed to register periodic sync', e, st);
     }
   }
 
-  /// Switches the sync frequency by cancelling the current periodic task
-  /// and re-registering with the new [mode]'s interval.
-  static Future<void> switchMode(PerformanceMode mode) async {
-    AppLogger.i(_tag, 'Switching to ${mode.displayName}');
-    await cancelAllSync();
-    await registerPeriodicSync(mode: mode);
-  }
-
-  /// Triggers an immediate one-time sync.
-  static Future<void> triggerImmediateSync() async {
+  /// Runs one sync as soon as the network allows.
+  static Future<void> triggerImmediateSync(String deviceId) async {
     try {
       await Workmanager().registerOneOffTask(
         immediateSyncTaskName,
         immediateSyncTaskName,
-        constraints: Constraints(
-          networkType: NetworkType.connected,
-        ),
+        inputData: {'deviceId': deviceId},
+        constraints: Constraints(networkType: NetworkType.connected),
         tag: 'studyguardian_immediate',
       );
-      AppLogger.i(_tag, 'Immediate sync triggered');
     } catch (e, st) {
       AppLogger.e(_tag, 'Failed to trigger immediate sync', e, st);
     }
@@ -79,68 +68,43 @@ class WorkManagerService {
 
   /// Cancels all registered sync tasks.
   static Future<void> cancelAllSync() async {
-    try {
-      await Workmanager().cancelByTag('studyguardian_sync');
-      await Workmanager().cancelByTag('studyguardian_immediate');
-      AppLogger.i(_tag, 'All sync tasks cancelled');
-    } catch (e, st) {
-      AppLogger.e(_tag, 'Failed to cancel sync tasks', e, st);
-    }
+    await Workmanager().cancelByTag('studyguardian_sync');
+    await Workmanager().cancelByTag('studyguardian_immediate');
   }
 
-  /// Handles the background task execution.
-  ///
-  /// This is called from the top-level [callbackDispatcher] in main.dart.
-  /// Returns `true` on success, `false` on failure (triggers retry).
+  /// Background entry point, called from `callbackDispatcher` in main.dart.
+  /// Returns `false` on failure so WorkManager retries with backoff.
   static Future<bool> handleBackgroundTask(
     String taskName,
     Map<String, dynamic>? inputData,
   ) async {
-    AppLogger.i(_tag, 'Executing background task: $taskName');
-
+    final deviceId = inputData?['deviceId'] as String?;
+    if (deviceId == null) {
+      AppLogger.w(_tag, '$taskName has no deviceId; nothing to sync');
+      return true;
+    }
     try {
-      final hiveService = HiveService();
+      final mode = await SyncRepositoryImpl(
+        firestoreService: FirestoreService(),
+        platformService: PlatformChannelService(),
+      ).runFullSync(deviceId);
 
-      // Retrieve pending sync items from Hive
-      final pendingItems = hiveService.getPendingSyncs();
-
-      if (pendingItems.isEmpty) {
-        AppLogger.i(_tag, 'No pending items to sync');
-        return true;
+      // Follow the parent's choice of sync mode.
+      final registered = inputData?['mode'] as String?;
+      if (taskName == syncTaskName && registered != mode.name) {
+        await registerPeriodicSync(deviceId: deviceId, mode: mode);
       }
-
-      AppLogger.i(_tag, 'Syncing ${pendingItems.length} pending items');
-
-      // Process each pending item
-      for (final item in pendingItems) {
-        final type = item['type'] as String?;
-
-        switch (type) {
-          case 'daily_usage':
-            // Sync usage data — handled by the sync repository
-            AppLogger.d(_tag, 'Syncing daily_usage item');
-            break;
-          case 'device_status':
-            // Sync device status — handled by the sync repository
-            AppLogger.d(_tag, 'Syncing device_status item');
-            break;
-          case 'study_analytics':
-            // Sync study analytics — handled by the sync repository
-            AppLogger.d(_tag, 'Syncing study_analytics item');
-            break;
-          default:
-            AppLogger.w(_tag, 'Unknown sync item type: $type');
-        }
-      }
-
-      // Clear the sync queue after successful processing
-      await hiveService.clearPendingSyncs();
-
-      AppLogger.i(_tag, 'Background sync completed successfully');
+      return true;
+    } on DeviceUnpairedException {
+      // Stop syncing; Hive is cleared next time the app opens (the
+      // background isolate must not write Hive).
+      AppLogger.w(_tag, 'Device was unpaired by the parent; stopping sync');
+      await PlatformChannelService().stopForegroundService();
+      await cancelAllSync();
       return true;
     } catch (e, st) {
       AppLogger.e(_tag, 'Background sync failed', e, st);
-      return false; // WorkManager will retry with exponential backoff
+      return false;
     }
   }
 }

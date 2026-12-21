@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:shared/models/report_model.dart';
 import '../../../core/di/providers.dart';
 import '../../widgets/glass_card.dart';
@@ -32,17 +33,25 @@ class ReportsScreen extends ConsumerWidget {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Error: $e')),
           data: (reports) {
-            final daily = reports.where((r) => r.type == ReportType.daily).toList();
-            final weekly = reports.where((r) => r.type == ReportType.weekly).toList();
-            final monthly = reports.where((r) => r.type == ReportType.monthly).toList();
+            // Newest period first. (Query order is by generatedAt, and the
+            // job re-generates older days, which would jump them ahead.)
+            List<ReportModel> ofType(ReportType t) => reports
+                .where((r) => r.type == t)
+                .toList()
+              ..sort((a, b) => b.startDate.compareTo(a.startDate));
+            final daily = ofType(ReportType.daily);
+            final weekly = ofType(ReportType.weekly);
+            final monthly = ofType(ReportType.monthly);
 
-            return TabBarView(
+            return RefreshIndicator(
+              onRefresh: () => ref.refresh(allReportsProvider.future),
+              child: TabBarView(
               children: [
                 _buildReportList(context, daily, 'daily'),
                 _buildReportList(context, weekly, 'weekly'),
                 _buildReportList(context, monthly, 'monthly'),
               ],
-            );
+            ));
           },
         ),
       ),
@@ -51,7 +60,16 @@ class ReportsScreen extends ConsumerWidget {
 
   Widget _buildReportList(BuildContext context, List<ReportModel> reports, String type) {
     if (reports.isEmpty) {
-      return EmptyState(icon: Icons.assessment, title: 'No ${type.substring(0, 1).toUpperCase()}${type.substring(1)} Reports', subtitle: 'Reports will appear here once generated');
+      // Scrollable so pull-to-refresh works on an empty tab.
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          SizedBox(
+            height: 420,
+            child: EmptyState(icon: Icons.assessment, title: 'No ${type.substring(0, 1).toUpperCase()}${type.substring(1)} Reports', subtitle: 'Reports are generated each night from the synced data'),
+          ),
+        ],
+      );
     }
 
     return ListView.builder(
@@ -76,10 +94,13 @@ class ReportsScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${report.startDate} → ${report.endDate}',
+                    Text(
+                        report.type == ReportType.daily
+                            ? DateFormat('EEE, d MMM yyyy').format(report.startDate)
+                            : '${DateFormat('d MMM').format(report.startDate)} – ${DateFormat('d MMM yyyy').format(report.endDate)}',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
-                    Text('Generated ${report.generatedAt.toString().substring(0, 16)}',
+                    Text('Generated ${DateFormat('d MMM, h:mm a').format(report.generatedAt)}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4))),
                   ],

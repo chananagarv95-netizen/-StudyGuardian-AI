@@ -79,7 +79,7 @@ class SettingsScreen extends ConsumerWidget {
                           _infoRow('Model', '${device.manufacturer} ${device.model}'),
                           _infoRow('Android', device.androidVersion),
                           _infoRow('Sync Mode', device.performanceMode.displayName),
-                          _infoRow('Last Sync', device.lastSeen.toIso8601String().substring(0, 16)),
+                          _infoRow('Last Sync', device.lastSeen.toLocal().toString().substring(0, 16)),
                         ],
                       );
                     },

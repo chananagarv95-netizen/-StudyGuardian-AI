@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/di/providers.dart';
+import '../../../core/services/push_service.dart';
 import '../../widgets/glass_card.dart';
 
 /// Settings screen for managing profile, theme, and app preferences.
@@ -80,6 +81,9 @@ class SettingsScreen extends ConsumerWidget {
                     leading: const Icon(Icons.palette_outlined, color: Color(0xFF6366F1)),
                     title: const Text('Theme'),
                     trailing: SegmentedButton<ThemeMode>(
+                      // The check mark widened the control so much that
+                      // the "Theme" title wrapped onto two lines.
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode, size: 18)),
                         ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto, size: 18)),
@@ -99,7 +103,7 @@ class SettingsScreen extends ConsumerWidget {
                     leading: const Icon(Icons.devices, color: Color(0xFF10B981)),
                     title: const Text('Paired Devices'),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/pairing'), // Assumes pairing or device list route
+                    onTap: () => context.push('/devices'),
                   ),
                 ],
               ),
@@ -128,7 +132,13 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                     ),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/pin-setup'),
+                    onTap: () async {
+                      await context.push('/pin-setup');
+                      // Setting a PIN in this session must not lock the
+                      // parent out immediately; it applies from next launch.
+                      ref.read(appUnlockedProvider.notifier).state = true;
+                      ref.invalidate(securityServiceProvider);
+                    },
                   ),
                   const Divider(height: 1),
                   SwitchListTile(
@@ -153,6 +163,7 @@ class SettingsScreen extends ConsumerWidget {
                         }
                       }
                       await securityService.setBiometricEnabled(value);
+                      ref.invalidate(securityServiceProvider);
                     },
                   ),
                 ],
@@ -238,12 +249,25 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
 
-    if (confirm == true) {
-      final authService = ref.read(authServiceProvider);
-      await authService.signOut();
-      if (context.mounted) {
-        context.go('/login');
-      }
+    if (confirm != true) return;
+    // Read everything before awaiting: this screen can be disposed while the
+    // steps below run, and its ref with it.
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    final firestore = ref.read(firestoreServiceProvider);
+    final auth = ref.read(authServiceProvider);
+    final unlocked = ref.read(appUnlockedProvider.notifier);
+    final selected = ref.read(selectedDeviceIdProvider.notifier);
+    // Lock the local session first, so the app is not usable while the
+    // (bounded, possibly offline) push cleanup runs.
+    unlocked.state = false;
+    selected.state = null;
+    try {
+      // Runs while still signed in (only the owner may edit the profile);
+      // each step is time-limited and never throws.
+      if (uid != null) await PushService.unregisterForUser(uid, firestore);
+    } finally {
+      await auth.signOut();
     }
+    // The router redirects to /login when the auth state changes.
   }
 }

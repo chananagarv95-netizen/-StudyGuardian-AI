@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -37,36 +38,57 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() { _isLoading = true; _errorMessage = null; });
 
+    // Read inputs before any await: signing up changes the auth state, the
+    // router then leaves this screen and its controllers are disposed.
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final name = _nameController.text.trim();
+    final authService = ref.read(authServiceProvider);
+    final firestoreService = ref.read(firestoreServiceProvider);
     try {
-      final authService = ref.read(authServiceProvider);
-      final firestoreService = ref.read(firestoreServiceProvider);
-      final credential = await authService.signUpWithEmail(
-        _emailController.text.trim(),
-        _passwordController.text,
-        _nameController.text.trim(),
-      );
+      final credential =
+          await authService.signUpWithEmail(email, password, name);
       final user = credential.user;
-      if (user != null && mounted) {
+      // Not gated on `mounted`: the profile must be written even though the
+      // router has already navigated to the dashboard.
+      if (user != null) {
         await firestoreService.createUser(UserModel(
           id: user.uid,
-          email: _emailController.text.trim(),
-          displayName: _nameController.text.trim(),
+          email: email,
+          displayName: name,
           role: 'parent',
           createdAt: DateTime.now(),
           fcmTokens: [],
         ));
-        if (mounted) context.go('/dashboard');
       }
-    } catch (e) {
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
       setState(() {
-        final msg = e.toString().toLowerCase();
-        if (msg.contains('email-already-in-use')) {
-          _errorMessage = 'This email is already registered';
-        } else if (msg.contains('weak-password')) {
-          _errorMessage = 'Password is too weak';
-        } else {
-          _errorMessage = 'Registration failed. Please try again';
+        switch (e.code) {
+          case 'email-already-in-use':
+            _errorMessage = 'This email is already registered.';
+          case 'weak-password':
+            _errorMessage = 'Password is too weak (minimum 6 characters).';
+          case 'invalid-email':
+            _errorMessage = 'The email address is not valid.';
+          case 'operation-not-allowed':
+            _errorMessage = 'Email/password sign-up is not enabled. '
+                'Enable it in the Firebase Console under '
+                'Authentication → Sign-in method.';
+          case 'network-request-failed':
+            _errorMessage = 'Network error. Check your internet connection '
+                'and verify the Firebase project is configured correctly.';
+          case 'too-many-requests':
+            _errorMessage = 'Too many attempts. Please wait and try again.';
+          default:
+            // Surface the exact code so it can be diagnosed.
+            _errorMessage = 'Registration failed [${e.code}]: ${e.message}';
         }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Registration failed: $e';
       });
     } finally {
       if (mounted) setState(() => _isLoading = false);

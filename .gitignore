@@ -95,3 +95,10 @@ coverage/
 
 # Gradle wrapper binary (not source)
 **/gradle-wrapper.jar
+
+# Node (Cloud Functions + rules test)
+**/node_modules/
+firebase/functions/lib/
+firebase-debug.log
+firestore-debug.log
+.biopsy-backup/

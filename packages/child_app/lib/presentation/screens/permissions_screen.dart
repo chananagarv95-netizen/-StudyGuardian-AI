@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 
 class PermissionsScreen extends ConsumerStatefulWidget {
@@ -10,26 +9,39 @@ class PermissionsScreen extends ConsumerStatefulWidget {
   ConsumerState<PermissionsScreen> createState() => _PermissionsScreenState();
 }
 
-class _PermissionsScreenState extends ConsumerState<PermissionsScreen> {
-  bool _isLoading = false;
+class _PermissionsScreenState extends ConsumerState<PermissionsScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
-  Future<void> _checkPermissions() async {
-    setState(() => _isLoading = true);
-    try {
-      final hasUsage = await ref.refresh(usagePermissionProvider.future);
-      final hasBattery = await ref.refresh(batteryOptimizationProvider.future);
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
-      if (hasUsage && hasBattery) {
-        if (mounted) context.go('/');
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Please grant all required permissions')),
-          );
-        }
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+  /// Coming back from the system Settings page: re-check. The router leaves
+  /// this screen by itself once Usage Access is granted.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _recheck();
+  }
+
+  void _recheck() {
+    ref.invalidate(usagePermissionProvider);
+    ref.invalidate(batteryOptimizationProvider);
+  }
+
+  Future<void> _continue() async {
+    _recheck();
+    final hasUsage = await ref.read(usagePermissionProvider.future);
+    if (!hasUsage && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Usage Access is required to share study time')),
+      );
     }
   }
 
@@ -47,7 +59,7 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen> {
           const Icon(Icons.security, size: 64, color: Color(0xFF6366F1)),
           const SizedBox(height: 24),
           const Text(
-            'To keep your child safe, StudyGuardian needs the following permissions to function in the background.',
+            'StudyGuardian needs Usage Access to share how this device is used for study. Battery optimization should be turned off so syncing keeps working in the background.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 16),
           ),
@@ -62,18 +74,15 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen> {
           const SizedBox(height: 16),
           
           _PermissionTile(
-            title: 'Disable Battery Optimization',
-            description: 'Prevents the system from killing the monitoring service.',
+            title: 'Disable Battery Optimization (recommended)',
+            description: 'Lets background sync run on time.',
             isGranted: hasBattery,
             onTap: hasBattery ? null : () => platformService.requestDisableBatteryOptimization(),
           ),
           
           const SizedBox(height: 48),
-          if (_isLoading)
-            const Center(child: CircularProgressIndicator())
-          else
-            ElevatedButton(
-              onPressed: _checkPermissions,
+          ElevatedButton(
+              onPressed: _continue,
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 backgroundColor: const Color(0xFF6366F1),

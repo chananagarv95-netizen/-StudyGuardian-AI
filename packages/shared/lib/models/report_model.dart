@@ -82,9 +82,9 @@ class ReportModel {
       deviceId: docData['deviceId'] as String? ?? '',
       type: ReportType.fromString(docData['type'] as String?),
       startDate:
-          (docData['startDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
+          _calendarDay(docData['startDate'] as Timestamp?),
       endDate:
-          (docData['endDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
+          _calendarDay(docData['endDate'] as Timestamp?),
       data: Map<String, dynamic>.from(docData['data'] as Map? ?? {}),
       generatedAt:
           (docData['generatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
@@ -170,4 +170,13 @@ class ReportModel {
   String toString() =>
       'ReportModel(id: $id, deviceId: $deviceId, type: ${type.displayName}, '
       'period: $startDate – $endDate)';
+}
+
+/// Report period bounds are stored as UTC midnight of a `yyyy-MM-dd` day.
+/// Read them as that calendar day; a local conversion would show the
+/// previous day to parents west of UTC.
+DateTime _calendarDay(Timestamp? t) {
+  if (t == null) return DateTime.now();
+  final u = t.toDate().toUtc();
+  return DateTime(u.year, u.month, u.day);
 }

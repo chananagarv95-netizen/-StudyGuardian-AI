@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:shared/models/family_model.dart';
+import 'package:shared/services/firestore_service.dart';
 import '../../../core/di/providers.dart';
 
 /// Device pairing screen with QR code and manual code display.
@@ -24,51 +25,74 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
   @override
   void initState() {
     super.initState();
-    _createFamily();
+    _loadOrCreateFamily();
   }
 
-  Future<void> _createFamily() async {
+  /// Shows the parent's existing family code, creating the family only the
+  /// first time. (Previously every visit created a brand-new family.)
+  Future<void> _loadOrCreateFamily() async {
     try {
       final user = ref.read(authStateProvider).valueOrNull;
       if (user == null) return;
 
-      final firestoreService = ref.read(firestoreServiceProvider);
-      final code = _generateCode();
-      final familyId = const Uuid().v4();
-
-      final family = FamilyModel(
-        id: familyId,
-        name: '${user.displayName ?? 'My'} Family',
-        pairingCode: code,
-        createdAt: DateTime.now(),
-        parentIds: [user.uid],
-        childIds: [],
-        primaryParentId: user.uid,
-      );
-      await firestoreService.createFamily(family);
-
-      setState(() {
-        _pairingCode = code;
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() => _isLoading = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to create family: $e')),
-        );
+      final existing = await ref.read(familyProvider.future);
+      if (existing != null) {
+        if (mounted) {
+          setState(() {
+            _pairingCode = existing.pairingCode;
+            _isLoading = false;
+          });
+        }
+        return;
       }
-    }
-  }
 
-  String _generateCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final rng = DateTime.now().microsecondsSinceEpoch;
-    return List.generate(6, (i) => chars[(rng + i * 7) % chars.length]).join();
+      final firestoreService = ref.read(firestoreServiceProvider);
+      // The Firestore profile has the name typed at registration; the auth
+      // session's displayName can still be empty right after sign-up.
+      final profileName = (await ref.read(currentUserProvider.future))?.displayName;
+      final ownerName = [profileName, user.displayName]
+          .firstWhere((n) => n != null && n.trim().isNotEmpty, orElse: () => null);
+      final familyId = const Uuid().v4();
+      // A code collision makes the pairing_codes write fail (codes are never
+      // overwritten), so retry with a fresh code.
+      for (var attempt = 0;; attempt++) {
+        final code = FirestoreService.newPairingCode();
+        try {
+          await firestoreService.createFamily(FamilyModel(
+            id: familyId,
+            name: ownerName == null ? 'My Family' : "$ownerName's Family",
+            pairingCode: code,
+            createdAt: DateTime.now(),
+            parentIds: [user.uid],
+            childIds: [],
+            primaryParentId: user.uid,
+          ));
+          if (mounted) {
+            setState(() {
+              _pairingCode = code;
+              _isLoading = false;
+            });
+          }
+          return;
+        } catch (_) {
+          if (attempt >= 2) rethrow;
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to set up family: $e')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    // The family's current code, live: unpairing a device rotates it, and a
+    // stale code on screen would no longer pair anything.
+    final pairingCode =
+        ref.watch(familyProvider).valueOrNull?.pairingCode ?? _pairingCode;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Pair Device'),
@@ -80,7 +104,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
-                  Text('Scan this QR code on the child device',
+                  Text('In the StudyGuardian Child app, scan this QR code',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7)),
                       textAlign: TextAlign.center),
@@ -106,7 +130,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: QrImageView(
-                                data: _pairingCode ?? '',
+                                data: pairingCode ?? '',
                                 version: QrVersions.auto,
                                 size: 200,
                                 backgroundColor: Colors.white,
@@ -119,8 +143,8 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                             const SizedBox(height: 12),
                             GestureDetector(
                               onTap: () {
-                                if (_pairingCode != null) {
-                                  Clipboard.setData(ClipboardData(text: _pairingCode!));
+                                if (pairingCode != null) {
+                                  Clipboard.setData(ClipboardData(text: pairingCode));
                                   setState(() => _copied = true);
                                   Future.delayed(const Duration(seconds: 2),
                                       () { if (mounted) setState(() => _copied = false); });
@@ -137,7 +161,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
-                                      _pairingCode ?? '',
+                                      pairingCode ?? '',
                                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                                         fontWeight: FontWeight.bold,
                                         letterSpacing: 8,
@@ -158,9 +182,9 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                   ),
                   const SizedBox(height: 32),
                   FilledButton.icon(
-                    onPressed: () => context.go('/dashboard'),
+                    onPressed: () => context.canPop() ? context.pop() : context.go('/dashboard'),
                     icon: const Icon(Icons.arrow_forward),
-                    label: const Text('Continue to Dashboard'),
+                    label: const Text('Done'),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(double.infinity, 52),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

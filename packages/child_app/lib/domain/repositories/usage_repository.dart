@@ -5,11 +5,13 @@ import 'package:shared/models/study_analytics_model.dart';
 abstract class UsageRepository {
   /// Collects app usage data from the native UsageStatsManager
   /// for the given date and stores it locally.
-  Future<DailyUsageModel> collectDailyUsage(String deviceId, String date);
+  Future<({DailyUsageModel usage, int appSwitchCount})> collectDailyUsage(
+      String deviceId, String date,
+      {DateTime? pairedAt});
 
   /// Computes study analytics from the day's usage data.
-  Future<StudyAnalyticsModel> computeStudyAnalytics(
-      String deviceId, String date);
+  StudyAnalyticsModel computeStudyAnalytics(DailyUsageModel usage,
+      {required int appSwitchCount});
 
   /// Syncs locally cached usage data to Firestore.
   Future<void> syncUsageToFirestore(DailyUsageModel usage);

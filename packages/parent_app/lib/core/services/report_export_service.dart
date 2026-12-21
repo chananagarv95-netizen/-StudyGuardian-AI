@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:intl/intl.dart';
@@ -151,7 +152,7 @@ class ReportExportService {
         for (var i = 0; i < topApps.length; i++) {
           final app = topApps[i];
           final appName = app is Map ? (app['appName'] ?? app['name']) : app;
-          final time = app is Map ? app['foregroundTime'] : '';
+          final time = app is Map ? (app['minutes'] ?? app['foregroundTime'] ?? '') : '';
           buffer.writeln('${i + 1}. $appName,$time');
         }
       }
@@ -164,7 +165,8 @@ class ReportExportService {
       }
 
       final file = await _writeTempFile(
-        bytes: buffer.toString().codeUnits,
+        // UTF-8 with BOM so non-ASCII app names survive and Excel detects it.
+        bytes: [0xEF, 0xBB, 0xBF, ...utf8.encode(buffer.toString())],
         fileName: _buildFileName(report, 'csv'),
       );
 
@@ -401,7 +403,7 @@ class ReportExportService {
       if (app is Map) {
         final name =
             (app['appName'] ?? app['name'] ?? 'Unknown') as String;
-        final time = app['foregroundTime'] as int? ?? 0;
+        final time = ((app['minutes'] ?? app['foregroundTime']) as num?)?.toInt() ?? 0;
         rows.add(['${i + 1}', name, _formatMinutes(time)]);
       } else {
         rows.add(['${i + 1}', app.toString(), '–']);
@@ -441,7 +443,7 @@ class ReportExportService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            '🤖 AI Insights',
+            'Insights', // built-in PDF fonts have no emoji glyphs
             style: pw.TextStyle(
               fontSize: 12,
               fontWeight: pw.FontWeight.bold,

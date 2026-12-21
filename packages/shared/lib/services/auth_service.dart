@@ -126,9 +126,13 @@ class AuthService {
   /// Signs the current user out of both Google and Firebase Auth.
   Future<void> signOut() async {
     try {
-      // Sign out from Google (no-op if not signed in with Google).
-      await _googleSignIn.signOut();
-      // Sign out from Firebase Auth.
+      // A Google sign-out failure (no Play services, offline) must not keep
+      // the user signed in to Firebase.
+      try {
+        await _googleSignIn.signOut();
+      } catch (e) {
+        AppLogger.w('Service', 'Google sign-out failed (continuing): $e');
+      }
       await _auth.signOut();
 
       AppLogger.i('Service', 'User signed out successfully.');

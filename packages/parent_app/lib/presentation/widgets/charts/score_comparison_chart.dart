@@ -40,7 +40,7 @@ class ScoreComparisonChart extends StatelessWidget {
           child: BarChart(
             BarChartData(
               alignment: BarChartAlignment.spaceAround,
-              maxY: maxVal * 1.2,
+              maxY: maxVal > 0 ? maxVal * 1.2 : 1,
               groupsSpace: 16,
               barTouchData: BarTouchData(
                 touchTooltipData: BarTouchTooltipData(

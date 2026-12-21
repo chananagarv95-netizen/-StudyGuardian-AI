@@ -7,6 +7,48 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/score_gauge.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/charts/monthly_trend_chart.dart';
+import '../../widgets/charts/weekly_bar_chart.dart';
+import 'package:shared/models/study_analytics_model.dart';
+
+/// Combines several days of analytics into one: scores are averaged over the
+/// days that have data, times are summed. Returns null for no data.
+StudyAnalyticsModel? aggregateAnalytics(List<StudyAnalyticsModel> days) {
+  if (days.isEmpty) return null;
+  int avg(int Function(StudyAnalyticsModel) f) =>
+      (days.fold<int>(0, (s, d) => s + f(d)) / days.length).round();
+  int sum(int Function(StudyAnalyticsModel) f) =>
+      days.fold<int>(0, (s, d) => s + f(d));
+  final distracting = <String, int>{};
+  for (final d in days) {
+    for (final a in d.mostDistractingApps) {
+      distracting[a] = (distracting[a] ?? 0) + 1;
+    }
+  }
+  final ranked = distracting.keys.toList()
+    ..sort((a, b) => distracting[b]!.compareTo(distracting[a]!));
+  final education = sum((d) => d.educationTime);
+  return StudyAnalyticsModel(
+    deviceId: days.first.deviceId,
+    date: '${days.first.date}..${days.last.date}',
+    studyScore: avg((d) => d.studyScore),
+    focusScore: avg((d) => d.focusScore),
+    distractionScore: avg((d) => d.distractionScore),
+    productivityPercent:
+        days.fold<double>(0, (s, d) => s + d.productivityPercent) / days.length,
+    studyHours: education / 60.0,
+    entertainmentHours: days.fold<double>(0, (s, d) => s + d.entertainmentHours),
+    longestStudySession: days
+        .map((d) => d.longestStudySession)
+        .fold(0, (a, b) => a > b ? a : b),
+    mostDistractingApps: ranked.take(5).toList(),
+    aiSummary: 'Averages over ${days.length} day(s) with synced data.',
+    totalScreenTime: sum((d) => d.totalScreenTime),
+    educationTime: education,
+    gameTime: sum((d) => d.gameTime),
+    socialMediaTime: sum((d) => d.socialMediaTime),
+  );
+}
 
 /// Study analytics dashboard with scores and trend visualization.
 class StudyAnalyticsScreen extends ConsumerStatefulWidget {
@@ -21,8 +63,24 @@ class _StudyAnalyticsScreenState extends ConsumerState<StudyAnalyticsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final analyticsAsync = ref.watch(studyAnalyticsProvider(today));
+    final now = DateTime.now();
+    final fmt = DateFormat('yyyy-MM-dd');
+    final today = fmt.format(now);
+
+    // Today = live doc; Week/Month = range aggregated into one model.
+    AsyncValue<StudyAnalyticsModel?> analyticsAsync;
+    List<StudyAnalyticsModel> days = const [];
+    if (_periodIndex == 0) {
+      analyticsAsync = ref.watch(studyAnalyticsProvider(today));
+    } else {
+      final start = _periodIndex == 1
+          ? now.subtract(const Duration(days: 6))
+          : DateTime(now.year, now.month, 1);
+      final rangeAsync = ref.watch(analyticsRangeProvider(
+          (startDate: fmt.format(start), endDate: today)));
+      days = rangeAsync.valueOrNull ?? const [];
+      analyticsAsync = rangeAsync.whenData(aggregateAnalytics);
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Study Analytics'), centerTitle: true),
@@ -83,6 +141,31 @@ class _StudyAnalyticsScreenState extends ConsumerState<StudyAnalyticsScreen> {
                     ),
                     const SizedBox(height: 20),
 
+                    // Trend of the daily study score across the period
+                    if (days.length > 1) ...[
+                      SectionHeader(title: 'Study Score Trend'),
+                      GlassCard(
+                        child: _periodIndex == 1
+                            ? WeeklyBarChart(
+                                data: {
+                                  for (final d in days)
+                                    DateFormat('E').format(DateTime.parse(d.date)):
+                                        d.studyScore.toDouble(),
+                                },
+                                color: const Color(0xFF10B981),
+                                label: 'pts',
+                                height: 180,
+                              )
+                            : MonthlyTrendChart(
+                                data: [for (final d in days) d.studyScore.toDouble()],
+                                color: const Color(0xFF10B981),
+                                height: 180,
+                                yAxisLabel: 'score',
+                              ),
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+
                     // AI Summary
                     if (analytics.aiSummary.isNotEmpty) ...[
                       GlassCard(
@@ -112,7 +195,7 @@ class _StudyAnalyticsScreenState extends ConsumerState<StudyAnalyticsScreen> {
                       child: Column(
                         children: [
                           _timeRow(context, 'Study Time', DurationUtils.formatDuration(analytics.educationTime), const Color(0xFF10B981)),
-                          _timeRow(context, 'Entertainment', DurationUtils.formatDuration(analytics.entertainmentHours.round()), const Color(0xFFF59E0B)),
+                          _timeRow(context, 'Entertainment', DurationUtils.formatDuration((analytics.entertainmentHours * 60).round()), const Color(0xFFF59E0B)),
                           _timeRow(context, 'Social Media', DurationUtils.formatDuration(analytics.socialMediaTime), const Color(0xFFEF4444)),
                           _timeRow(context, 'Games', DurationUtils.formatDuration(analytics.gameTime), const Color(0xFF8B5CF6)),
                           _timeRow(context, 'Total Screen', DurationUtils.formatDuration(analytics.totalScreenTime), Colors.blue),
@@ -137,7 +220,7 @@ class _StudyAnalyticsScreenState extends ConsumerState<StudyAnalyticsScreen> {
                           child: Column(children: [
                             const Icon(Icons.warning_amber, color: Color(0xFFEF4444)),
                             const SizedBox(height: 8),
-                            Text(analytics.mostDistractingApps.take(2).join(', '),
+                            Text(analytics.mostDistractingApps.isEmpty ? 'None' : analytics.mostDistractingApps.take(2).join(', '),
                                 style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold),
                                 textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
                             Text('Top Distractions', style: Theme.of(context).textTheme.bodySmall),

@@ -19,9 +19,14 @@ class AuthGateScreen extends ConsumerStatefulWidget {
   /// Optional title shown above the PIN entry.
   final String title;
 
+  /// When set, the gate is used as the app lock screen: success calls this
+  /// instead of popping a route, and it cannot be dismissed.
+  final VoidCallback? onAuthenticated;
+
   const AuthGateScreen({
     super.key,
     this.title = 'Enter Parent PIN',
+    this.onAuthenticated,
   });
 
   @override
@@ -63,9 +68,15 @@ class _AuthGateScreenState extends ConsumerState<AuthGateScreen>
 
     setState(() => _isAuthenticating = true);
     final success = await securityService.authenticate();
+    if (!mounted) return;
     setState(() => _isAuthenticating = false);
+    if (success) _succeed();
+  }
 
-    if (success && mounted) {
+  void _succeed() {
+    if (widget.onAuthenticated != null) {
+      widget.onAuthenticated!();
+    } else {
       Navigator.of(context).pop(true);
     }
   }
@@ -80,7 +91,7 @@ class _AuthGateScreenState extends ConsumerState<AuthGateScreen>
     }
 
     if (securityService.verifyPin(pin)) {
-      Navigator.of(context).pop(true);
+      _succeed();
     } else {
       setState(() {
         _errorText = 'Incorrect PIN';
@@ -97,10 +108,13 @@ class _AuthGateScreenState extends ConsumerState<AuthGateScreen>
       backgroundColor: AppColors.darkBackground,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        leading: IconButton(
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(false),
-        ),
+        automaticallyImplyLeading: false,
+        leading: widget.onAuthenticated != null
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(context).pop(false),
+              ),
       ),
       body: SafeArea(
         child: Padding(
@@ -134,7 +148,9 @@ class _AuthGateScreenState extends ConsumerState<AuthGateScreen>
               ),
               const SizedBox(height: 8),
               Text(
-                'Authentication required for this action',
+                widget.onAuthenticated != null
+                    ? 'StudyGuardian is locked'
+                    : 'Authentication required for this action',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Colors.white70,
                     ),

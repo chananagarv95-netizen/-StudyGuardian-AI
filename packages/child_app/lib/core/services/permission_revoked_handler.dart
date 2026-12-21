@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'package:shared/services/firestore_service.dart';
-import 'package:shared/models/notification_model.dart';
 import 'package:shared/utils/logger.dart';
-import 'package:uuid/uuid.dart';
 import 'platform_channel_service.dart';
 
 /// Periodically checks whether required Android permissions for monitoring
@@ -82,19 +80,13 @@ class PermissionRevokedHandler {
 
   Future<void> _notifyParent() async {
     try {
-      final notification = NotificationModel(
-        id: const Uuid().v4(),
-        familyId: _familyId,
-        type: NotificationType.deviceOffline,
-        title: '⚠️ Permission Revoked',
-        body:
-            'Usage stats permission was revoked on $_deviceName. '
-            'Monitoring data may be incomplete.',
+      // The rules accept only this exact shape (see reportPermissionRevoked);
+      // the device name must be the one on the device record.
+      await _firestoreService.reportPermissionRevoked(
         deviceId: _deviceId,
+        familyId: _familyId,
         deviceName: _deviceName,
-        timestamp: DateTime.now(),
       );
-      await _firestoreService.saveNotification(notification);
       AppLogger.i(_tag, 'Parent notified about permission revocation');
     } catch (e) {
       AppLogger.e(_tag, 'Failed to notify parent about revocation', e);

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:shared/services/firebase_service.dart';
@@ -21,9 +20,6 @@ void callbackDispatcher() {
     try {
       WidgetsFlutterBinding.ensureInitialized();
       await FirebaseService.instance.initialize();
-      await Hive.initFlutter();
-      await HiveService().initialize();
-
       return await WorkManagerService.handleBackgroundTask(
         taskName,
         inputData,
@@ -48,7 +44,6 @@ Future<void> main() async {
   await FirebaseService.instance.initialize();
 
   // Initialize Hive for local caching and pending sync queue
-  await Hive.initFlutter();
   await HiveService().initialize();
 
   // Initialize local notifications (for foreground service notification)
@@ -59,10 +54,7 @@ Future<void> main() async {
   await flutterLocalNotificationsPlugin.initialize(initSettings);
 
   // Initialize WorkManager for periodic background sync
-  await Workmanager().initialize(
-    callbackDispatcher,
-    isInDebugMode: false,
-  );
+  await Workmanager().initialize(callbackDispatcher);
 
   // Global error handling
   FlutterError.onError = (details) {

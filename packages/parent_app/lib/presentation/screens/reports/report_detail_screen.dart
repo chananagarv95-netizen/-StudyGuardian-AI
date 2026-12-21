@@ -25,15 +25,23 @@ class ReportDetailScreen extends ConsumerWidget {
               const PopupMenuItem(value: 'pdf', child: Text('Export as PDF')),
               const PopupMenuItem(value: 'csv', child: Text('Export as CSV')),
             ],
-            onSelected: (value) {
+            onSelected: (value) async {
               final report = reportsAsync.valueOrNull
                   ?.where((r) => r.id == reportId)
                   .firstOrNull;
               if (report == null) return;
-              if (value == 'pdf') {
-                ReportExportService.exportAndSharePdf(report);
-              } else if (value == 'csv') {
-                ReportExportService.exportAndShareCsv(report);
+              try {
+                if (value == 'pdf') {
+                  await ReportExportService.exportAndSharePdf(report);
+                } else if (value == 'csv') {
+                  await ReportExportService.exportAndShareCsv(report);
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Export failed: $e')),
+                  );
+                }
               }
             },
           ),
@@ -72,7 +80,10 @@ class ReportDetailScreen extends ConsumerWidget {
     final educationTime = data['educationTime'] as num? ?? 0;
     final socialMediaTime = data['socialMediaTime'] as num? ?? 0;
     final gameTime = data['gameTime'] as num? ?? 0;
-    final topApps = (data['topApps'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final topApps = [
+      for (final a in (data['topApps'] as List? ?? const []))
+        if (a is Map) Map<String, dynamic>.from(a),
+    ];
     final summary = data['summary'] as String? ?? '';
     final trend = data['trend'] as String?;
 
@@ -114,7 +125,8 @@ class ReportDetailScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${_formatDate(report.startDate)} – ${_formatDate(report.endDate)}',
+                        '${_formatDate(report.startDate)} – ${_formatDate(report.endDate)}'
+                        '${data['daysWithData'] is num && report.type != ReportType.daily ? ' · ${data['daysWithData']} day(s) with data' : ''}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: Colors.grey,
                         ),
@@ -199,8 +211,10 @@ class ReportDetailScreen extends ConsumerWidget {
                     final name = app['appName'] as String? ??
                         app['packageName'] as String? ??
                         'Unknown';
+                    // Cloud Functions write `minutes`; `foregroundTime` is
+                    // the AppUsageModel name, kept as a fallback.
                     final minutes =
-                        (app['foregroundTime'] as num?)?.toInt() ?? 0;
+                        ((app['minutes'] ?? app['foregroundTime']) as num?)?.toInt() ?? 0;
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Row(
