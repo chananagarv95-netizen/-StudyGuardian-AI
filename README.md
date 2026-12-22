@@ -285,9 +285,19 @@ Rules decide who may read or write data; indexes make queries fast.
 firebase deploy --only firestore:rules,firestore:indexes
 ```
 
-### Step 6: Deploy Cloud Functions (Blaze plan)
+### Step 6: Cloud Functions are optional (free plan works without them)
 
-Cloud Functions need the Firebase **Blaze plan**. After upgrading, deploy them separately with `firebase deploy --only functions`. Push delivery and scheduled report triggers have not been verified in production.
+**Free (Spark) plan — the default.** Nothing to deploy beyond Step 5:
+- The child app raises its own alerts (new device paired, battery below 15% and unplugged, distraction score above 70). The rules accept only the fixed wording and only when the uploaded data shows the condition.
+- The parent app checks for new alerts about every 15 minutes in the background and shows them as phone notifications.
+- The parent app builds daily, weekly and monthly reports on the phone when the Reports screen opens.
+
+**Moving to Blaze later** gives instant push alerts and overnight reports. No app update or data migration is needed: the functions write the same alert ids and report ids, so nothing is delivered twice.
+1. Upgrade the project to Blaze in the Firebase console and set a budget alert.
+2. Deploy from the repo root: `firebase deploy --only functions` (they run in `asia-south1`, next to the database).
+3. Check the logs: `firebase functions:log`.
+
+Production push delivery and the scheduled report job have not been verified yet.
 
 ### Step 7: Check Firebase Configuration
 
@@ -308,7 +318,7 @@ The apps use these top-level Firestore collections. See `firebase/firestore.rule
 | `device_status/{deviceId}` | Latest battery, network and device status |
 | `daily_usage/{deviceId}_{date}` | Daily totals, hourly breakdown and an `apps` array |
 | `study_analytics/{deviceId}_{date}` | Daily study metrics for a device |
-| `reports/{reportId}` | Daily, weekly and monthly reports written by Cloud Functions |
+| `reports/{reportId}` | Daily, weekly and monthly reports written by Cloud Functions (on the free plan the parent app builds them on the phone instead) |
 | `notifications/{notificationId}` | In-app alerts with a `read` field |
 
 ---
