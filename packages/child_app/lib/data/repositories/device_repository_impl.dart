@@ -37,6 +37,13 @@ class DeviceRepositoryImpl implements DeviceRepository {
 
       await _firestoreService.createDevice(device);
       AppLogger.i('DeviceRepo', 'Device registered: ${device.id}');
+      // Free plan: tell the parents (Cloud Functions, if deployed, would
+      // write the same alert; whichever is first wins).
+      try {
+        await _firestoreService.raiseDevicePaired(device);
+      } catch (e) {
+        AppLogger.w('DeviceRepo', 'Pairing alert not raised: $e');
+      }
       return device;
     } catch (e, st) {
       AppLogger.e('DeviceRepo', 'Failed to register device', e, st);

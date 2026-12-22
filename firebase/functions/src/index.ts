@@ -6,9 +6,12 @@ import {
   onDocumentWritten,
 } from "firebase-functions/v2/firestore";
 import {onSchedule} from "firebase-functions/v2/scheduler";
+import {setGlobalOptions} from "firebase-functions/v2";
 import {logger} from "firebase-functions";
 
 initializeApp();
+// Same region as the Firestore database (Mumbai).
+setGlobalOptions({region: "asia-south1"});
 
 const db = getFirestore();
 
@@ -27,7 +30,20 @@ const LOW_BATTERY_THRESHOLD = 15;
 
 // ═════════════════════════════════════════════════════════════════════════════
 // Notifications: one in-app document per alert + an FCM push to each parent
+//
+// Without Cloud Functions (free plan) the child app writes the same alerts
+// itself, with the same ids and wording (packages/shared alert_ids.dart, and
+// the notifications rules check them), and the parent app shows them as local
+// notifications. Documents written here carry `pushed`, which tells the
+// parent app that FCM already delivers them. Same id = never two alerts.
 // ═════════════════════════════════════════════════════════════════════════════
+
+/** Alert ids shared with the child app (keep in step with alert_ids.dart). */
+export const alertIds = {
+  devicePaired: (deviceId: string) => `device_${deviceId}`,
+  batteryLow: (deviceId: string, day: string) => `battery_${deviceId}_${day}`,
+  distraction: (deviceId: string, day: string) => `distraction_${deviceId}_${day}`,
+};
 
 interface Alert {
   familyId: string;
@@ -128,15 +144,14 @@ export const onNewDeviceRegistered = onDocumentCreated(
   async (event) => {
     const d = event.data?.data();
     if (!d?.familyId) return;
-    const name = [d.manufacturer, d.deviceName].filter(Boolean).join(" ") || "A new device";
     await notifyParents({
       familyId: d.familyId,
       type: "deviceOnline",
       title: "New device paired",
-      body: `${name} has joined your family and will start syncing.`,
+      body: `${d.deviceName} has joined your family and will start syncing.`,
       deviceId: event.params.deviceId,
       deviceName: d.deviceName,
-    }, event.id);
+    }, alertIds.devicePaired(event.params.deviceId));
   }
 );
 
@@ -166,7 +181,7 @@ export const onHighDistractionAlert = onDocumentWritten(
       body: `Distraction score on ${dev.deviceName} reached ${now}/100. Consider checking in.`,
       deviceId: after.deviceId,
       deviceName: dev.deviceName,
-    }, event.id);
+    }, alertIds.distraction(after.deviceId, after.date));
   }
 );
 
@@ -197,7 +212,7 @@ export const onLowBattery = onDocumentWritten(
       body: `${dev.deviceName} is at ${now}% and not charging.`,
       deviceId: event.params.deviceId,
       deviceName: dev.deviceName,
-    }, event.id);
+    }, alertIds.batteryLow(event.params.deviceId, dateKey(new Date())));
   }
 );
 
@@ -247,11 +262,39 @@ export async function buildReport(
   const [analyticsSnap, usageSnap] = await Promise.all([
     inRange("study_analytics"), inRange("daily_usage"),
   ]);
-  const days = analyticsSnap.docs.map((d) => d.data());
-  if (days.length === 0) return false;
+  const data = summarize(type,
+    analyticsSnap.docs.map((d) => d.data()), usageSnap.docs.map((d) => d.data()));
+  if (!data) return false;
+
+  const reportId = `${deviceId}_${type}_${start}`;
+  await db.collection("reports").doc(reportId).set({
+    deviceId,
+    familyId,
+    type,
+    startDate: Timestamp.fromDate(new Date(`${start}T00:00:00Z`)),
+    endDate: Timestamp.fromDate(new Date(`${end}T00:00:00Z`)),
+    generatedAt: Timestamp.now(),
+    data,
+  });
+  return true;
+}
+
+/**
+ * The report `data` for the study_analytics docs [days] (oldest first) and
+ * daily_usage docs [usage] of one period, or null when [days] is empty.
+ * The parent app builds the same thing on the free plan
+ * (packages/shared/lib/utils/report_builder.dart); both are tested against
+ * packages/shared/test/fixtures/report_vectors.json.
+ */
+export function summarize(
+  type: "daily" | "weekly" | "monthly",
+  days: Array<Record<string, unknown>>,
+  usage: Array<Record<string, unknown>>
+): Record<string, unknown> | null {
+  if (days.length === 0) return null;
 
   const appTotals = new Map<string, {appName: string; category: string; minutes: number}>();
-  for (const u of usageSnap.docs.map((d) => d.data())) {
+  for (const u of usage) {
     // Skip malformed uploads instead of failing the whole job.
     if (!Array.isArray(u.apps)) continue;
     for (const app of u.apps as Array<Record<string, unknown> | null>) {
@@ -279,31 +322,21 @@ export async function buildReport(
       `${Math.round(educationTime / 60 * 10) / 10}h of study out of ` +
       `${Math.round(totalScreenTime / 60 * 10) / 10}h screen time.`;
 
-  const reportId = `${deviceId}_${type}_${start}`;
-  await db.collection("reports").doc(reportId).set({
-    deviceId,
-    familyId,
-    type,
-    startDate: Timestamp.fromDate(new Date(`${start}T00:00:00Z`)),
-    endDate: Timestamp.fromDate(new Date(`${end}T00:00:00Z`)),
-    generatedAt: Timestamp.now(),
-    data: {
-      daysWithData: days.length,
-      studyScore,
-      focusScore: avg(n("focusScore")),
-      distractionScore: avg(n("distractionScore")),
-      productivityPercent: avg(n("productivityPercent")),
-      totalScreenTime,
-      studyHours: Math.round(educationTime / 60 * 10) / 10,
-      entertainmentHours: Math.round(sum(n("entertainmentHours")) * 10) / 10,
-      educationTime,
-      socialMediaTime: sum(n("socialMediaTime")),
-      gameTime: sum(n("gameTime")),
-      topApps,
-      summary,
-    },
-  });
-  return true;
+  return {
+    daysWithData: days.length,
+    studyScore,
+    focusScore: avg(n("focusScore")),
+    distractionScore: avg(n("distractionScore")),
+    productivityPercent: avg(n("productivityPercent")),
+    totalScreenTime,
+    studyHours: Math.round(educationTime / 60 * 10) / 10,
+    entertainmentHours: Math.round(sum(n("entertainmentHours")) * 10) / 10,
+    educationTime,
+    socialMediaTime: sum(n("socialMediaTime")),
+    gameTime: sum(n("gameTime")),
+    topApps,
+    summary,
+  };
 }
 
 /**

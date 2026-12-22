@@ -5,6 +5,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared/services/firestore_service.dart';
 import 'package:shared/utils/logger.dart';
 
+import 'alert_check_service.dart';
+
 /// Push notifications for the parent app.
 ///
 /// Cloud Functions (firebase/functions/src/index.ts) send alerts to every
@@ -27,6 +29,28 @@ class PushService {
   /// Creates the Android channel and shows pushes that arrive while the app
   /// is open (Android only shows them automatically in the background).
   static Future<void> init() async {
+    await _initLocal();
+    if (_foregroundListening) return;
+    _foregroundListening = true;
+    FirebaseMessaging.onMessage.listen((message) {
+      final n = message.notification;
+      if (n == null) return;
+      _local.show(message.hashCode, n.title, n.body, _details);
+    });
+  }
+
+  static const _details = NotificationDetails(
+    android: AndroidNotificationDetails(channelId, 'StudyGuardian alerts',
+        channelDescription: 'Battery, distraction, pairing and report alerts',
+        importance: Importance.high,
+        priority: Priority.high),
+  );
+
+  static bool _localReady = false;
+
+  /// Plugin + channel; safe to call again (and from a background isolate).
+  static Future<void> _initLocal() async {
+    if (_localReady) return;
     await _local.initialize(const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
     ));
@@ -34,24 +58,14 @@ class PushService {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
         ?.createNotificationChannel(_channel);
+    _localReady = true;
+  }
 
-    if (_foregroundListening) return;
-    _foregroundListening = true;
-    FirebaseMessaging.onMessage.listen((message) {
-      final n = message.notification;
-      if (n == null) return;
-      _local.show(
-        message.hashCode,
-        n.title,
-        n.body,
-        NotificationDetails(
-          android: AndroidNotificationDetails(_channel.id, _channel.name,
-              channelDescription: _channel.description,
-              importance: Importance.high,
-              priority: Priority.high),
-        ),
-      );
-    });
+  /// Shows an alert found by the free-plan background check. Same alert id
+  /// = same notification slot, so a repeat replaces rather than stacks.
+  static Future<void> showLocal(String alertId, String title, String body) async {
+    await _initLocal();
+    await _local.show(alertId.hashCode & 0x7fffffff, title, body, _details);
   }
 
   /// Bumped on every sign-out. A registration that started in an earlier
@@ -82,6 +96,13 @@ class PushService {
     } catch (e) {
       AppLogger.w('Push', 'Push registration skipped: $e');
     }
+    // Free plan: alerts nobody pushes are found by a background check.
+    if (gen != _generation) return;
+    try {
+      await AlertCheckService.start();
+    } catch (e) {
+      AppLogger.w('Push', 'Background alert check not started: $e');
+    }
   }
 
   /// Call before signing out. Synchronously ends the session for push (any
@@ -100,6 +121,7 @@ class PushService {
         step().timeout(limit).catchError(
             (Object e) => AppLogger.w('Push', '$what skipped: $e'));
     await bounded('Refresh listener cancel', () async => sub?.cancel());
+    await bounded('Alert check stop', AlertCheckService.stop);
     final token = await messaging
         .getToken()
         .timeout(limit)

@@ -223,28 +223,106 @@ class FirestoreService {
     }
   }
 
+  // ===========================================================================
+  // Alerts a child device raises itself (free plan, no Cloud Functions)
+  //
+  // The security rules accept only these exact ids, wordings and conditions
+  // (childAlert in firebase/firestore.rules), and Cloud Functions use the
+  // same ids (alertIds in firebase/functions/src/index.ts): whoever writes an
+  // alert first wins, so a parent never gets it twice. Returns false when the
+  // alert already exists.
+  // ===========================================================================
+
+  /// Ids shared with the rules and Cloud Functions.
+  static String devicePairedAlertId(String deviceId) => 'device_$deviceId';
+  static String batteryLowAlertId(String deviceId, String day) =>
+      'battery_${deviceId}_$day';
+  static String distractionAlertId(String deviceId, String day) =>
+      'distraction_${deviceId}_$day';
+
   /// Tells the parents that Usage Access was turned off on this device.
-  ///
-  /// The security rules accept only this exact shape from a child: an id
-  /// with the reserved `perm_` prefix, fixed wording built from the device
-  /// record's name, and the server's timestamp.
   Future<void> reportPermissionRevoked({
     required String deviceId,
     required String familyId,
     required String deviceName,
+  }) =>
+      _raiseAlert(
+        id: 'perm_${deviceId}_${DateTime.now().millisecondsSinceEpoch}',
+        type: 'permissionRevoked',
+        title: 'Usage Access turned off',
+        body: '$deviceName turned off Usage Access. Monitoring data may be '
+            'incomplete until it is turned back on.',
+        deviceId: deviceId,
+        familyId: familyId,
+        deviceName: deviceName,
+      );
+
+  /// "New device paired", once per device.
+  Future<bool> raiseDevicePaired(DeviceModel device) => _raiseAlert(
+        id: devicePairedAlertId(device.id),
+        type: 'deviceOnline',
+        title: 'New device paired',
+        body: '${device.deviceName} has joined your family and will start '
+            'syncing.',
+        deviceId: device.id,
+        familyId: device.familyId,
+        deviceName: device.deviceName,
+      );
+
+  /// "Battery low", at most once per device per [day]. The rules accept it
+  /// only while the uploaded status shows [battery] (< 15) and unplugged.
+  Future<bool> raiseBatteryLow(DeviceModel device, int battery, String day) =>
+      _raiseAlert(
+        id: batteryLowAlertId(device.id, day),
+        type: 'batteryLow',
+        title: 'Battery low',
+        body: '${device.deviceName} is at $battery% and not charging.',
+        deviceId: device.id,
+        familyId: device.familyId,
+        deviceName: device.deviceName,
+      );
+
+  /// "High distraction today", at most once per device per [day]. The rules
+  /// accept it only when that day's uploaded score is [score] (> 70).
+  Future<bool> raiseDistraction(DeviceModel device, int score, String day) =>
+      _raiseAlert(
+        id: distractionAlertId(device.id, day),
+        type: 'distractionAlert',
+        title: 'High distraction today',
+        body: 'Distraction score on ${device.deviceName} reached $score/100. '
+            'Consider checking in.',
+        deviceId: device.id,
+        familyId: device.familyId,
+        deviceName: device.deviceName,
+      );
+
+  Future<bool> _raiseAlert({
+    required String id,
+    required String type,
+    required String title,
+    required String body,
+    required String deviceId,
+    required String familyId,
+    required String deviceName,
   }) async {
-    final id = 'perm_${deviceId}_${DateTime.now().millisecondsSinceEpoch}';
-    await _db.collection('notifications').doc(id).set({
-      'familyId': familyId,
-      'type': 'permissionRevoked',
-      'title': 'Usage Access turned off',
-      'body': '$deviceName turned off Usage Access. Monitoring data may be '
-          'incomplete until it is turned back on.',
-      'deviceId': deviceId,
-      'deviceName': deviceName,
-      'timestamp': FieldValue.serverTimestamp(),
-      'read': false,
-    });
+    try {
+      await _db.collection('notifications').doc(id).set({
+        'familyId': familyId,
+        'type': type,
+        'title': title,
+        'body': body,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+        'timestamp': FieldValue.serverTimestamp(),
+        'read': false,
+      });
+      return true;
+    } on FirebaseException catch (e) {
+      // Writing over an existing alert is an update, which the rules refuse:
+      // the alert is already there.
+      if (e.code == 'permission-denied') return false;
+      rethrow;
+    }
   }
 
   /// Records that [date] (`yyyy-MM-dd`) was fully collected and uploaded, so

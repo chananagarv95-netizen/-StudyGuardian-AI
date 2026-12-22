@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared/models/device_model.dart';
 import 'package:shared/models/performance_mode.dart';
 import 'package:shared/services/firestore_service.dart';
+import 'package:shared/utils/alert_ledger.dart';
 import 'package:shared/utils/logger.dart';
 import '../../core/services/platform_channel_service.dart';
 import '../../domain/repositories/sync_repository.dart';
@@ -42,7 +43,7 @@ class SyncRepositoryImpl implements SyncRepository {
     try {
       AppLogger.i('SyncRepo', 'Starting full sync for device $deviceId');
       final status = await _platformService.getDeviceStatus();
-      await _syncStatus(deviceId, status);
+      await _syncStatus(device, status);
       if (status['screenOn'] == false &&
           ((status['battery'] as num?)?.toInt() ?? 100) < 15) {
         AppLogger.d('SyncRepo', 'Skipping usage collection on low battery');
@@ -102,11 +103,37 @@ class SyncRepositoryImpl implements SyncRepository {
       }
     }
     await usageRepo.syncUsageToFirestore(collected.usage);
-    await usageRepo.syncAnalyticsToFirestore(usageRepo.computeStudyAnalytics(
+    final analytics = usageRepo.computeStudyAnalytics(
       collected.usage,
       appSwitchCount: collected.appSwitchCount,
-    ));
+    );
+    await usageRepo.syncAnalyticsToFirestore(analytics);
     await _firestoreService.markCollected(device.id, dateKey);
+    // Catch-up days are history, not something to warn about now.
+    if (dateKey == _dateKey(DateTime.now()) &&
+        analytics.distractionScore > distractionThreshold) {
+      await _raiseOnce(
+          FirestoreService.distractionAlertId(device.id, dateKey),
+          () => _firestoreService.raiseDistraction(
+              device, analytics.distractionScore, dateKey));
+    }
+  }
+
+  /// Alert thresholds; the rules and Cloud Functions use the same values.
+  static const lowBatteryThreshold = 15;
+  static const distractionThreshold = 70;
+
+  /// Raises a free-plan alert once. Its fixed id already stops repeats; the
+  /// ledger also saves the refused write on every later sync that day.
+  Future<void> _raiseOnce(String id, Future<bool> Function() raise) async {
+    try {
+      final ledger = await AlertLedger.open('raised_alerts');
+      if (ledger.contains(id)) return;
+      await raise();
+      ledger.add([id]);
+    } catch (e) {
+      AppLogger.w('SyncRepo', 'Alert $id not raised: $e');
+    }
   }
 
   Future<void> _checkRevocation(String deviceId) async {
@@ -149,7 +176,8 @@ class SyncRepositoryImpl implements SyncRepository {
   }
 
   Future<void> _syncStatus(
-      String deviceId, Map<String, dynamic> statusMap) async {
+      DeviceModel device, Map<String, dynamic> statusMap) async {
+    final deviceId = device.id;
     if (statusMap.isEmpty) return;
     final currentHash = _statusHash(statusMap);
     if (currentHash == _lastStatusHash) {
@@ -176,6 +204,15 @@ class SyncRepositoryImpl implements SyncRepository {
       updatedAt: DateTime.now(),
     ));
     _lastStatusHash = currentHash;
+
+    final battery = (statusMap['battery'] as num?)?.toInt();
+    if (battery != null &&
+        battery < lowBatteryThreshold &&
+        statusMap['isCharging'] != true) {
+      final day = _dateKey(DateTime.now());
+      await _raiseOnce(FirestoreService.batteryLowAlertId(deviceId, day),
+          () => _firestoreService.raiseBatteryLow(device, battery, day));
+    }
   }
 }
 
