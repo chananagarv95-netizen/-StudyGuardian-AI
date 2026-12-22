@@ -68,7 +68,9 @@ class GlassCard extends StatelessWidget {
                   ),
                 ],
               ),
-              child: child,
+              // ListTiles inside need a Material above the coloured box,
+              // or their tap ripples are hidden behind it.
+              child: Material(type: MaterialType.transparency, child: child),
             ),
           ),
         ),
