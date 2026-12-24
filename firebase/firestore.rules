@@ -66,6 +66,56 @@ service cloud.firestore {
         isMemberOf(deviceData(deviceId).familyId);
     }
 
+    // ── Alerts a child device may raise (free plan) ──────────────────────
+    // Ids, titles and bodies must match FirestoreService.raise* in
+    // packages/shared and notifyParents in firebase/functions; thresholds
+    // match LOW_BATTERY_THRESHOLD (15) and DISTRACTION_THRESHOLD (70).
+    function childAlert(id, n) {
+      let day = '_[0-9]{4}-[0-9]{2}-[0-9]{2}$';
+      return n.keys().hasOnly(['familyId', 'type', 'title', 'body',
+          'deviceId', 'deviceName', 'timestamp', 'read']) &&
+        n.deviceId is string && n.deviceId.matches('^[A-Za-z0-9-]{1,64}$') &&
+        ownsActiveDevice(n.deviceId) &&
+        n.familyId == deviceData(n.deviceId).familyId &&
+        n.deviceName == deviceData(n.deviceId).deviceName &&
+        n.timestamp == request.time &&
+        n.read == false && (
+          (n.type == 'permissionRevoked' &&
+            id.matches('^perm_' + n.deviceId + '_[0-9]{1,13}$') &&
+            n.title == 'Usage Access turned off' &&
+            n.body == n.deviceName + ' turned off Usage Access. ' +
+              'Monitoring data may be incomplete until it is turned back on.') ||
+          (n.type == 'deviceOnline' &&
+            id == 'device_' + n.deviceId &&
+            n.title == 'New device paired' &&
+            n.body == n.deviceName + ' has joined your family and will start syncing.') ||
+          (n.type == 'batteryLow' &&
+            id.matches('^battery_' + n.deviceId + day) &&
+            batteryLowAlert(n)) ||
+          (n.type == 'distractionAlert' &&
+            id.matches('^distraction_' + n.deviceId + day) &&
+            distractionAlert(id, n)));
+    }
+
+    // Only while the uploaded status really is low and unplugged.
+    function batteryLowAlert(n) {
+      let s = get(/databases/$(database)/documents/device_status/$(n.deviceId)).data;
+      return s.battery is int && s.battery < 15 &&
+        s.get('isCharging', false) == false &&
+        n.title == 'Battery low' &&
+        n.body == n.deviceName + ' is at ' + string(s.battery) + '% and not charging.';
+    }
+
+    // Only for a day whose uploaded distraction score is above 70.
+    function distractionAlert(id, n) {
+      let parts = id.split('_');
+      let a = get(/databases/$(database)/documents/study_analytics/$(n.deviceId + '_' + parts[parts.size() - 1])).data;
+      return a.distractionScore is int && a.distractionScore > 70 &&
+        n.title == 'High distraction today' &&
+        n.body == 'Distraction score on ' + n.deviceName + ' reached ' +
+          string(a.distractionScore) + '/100. Consider checking in.';
+    }
+
     // Monitoring data: the family's parents (also for unpaired devices, whose
     // records are kept) and the owning child while it is still paired. Never
     // sibling devices.
@@ -260,22 +310,12 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow read: if isParentOf(resource.data.familyId);
 
-      // Cloud Functions write all alerts except one: a paired child reports
-      // that its own Usage Access was turned off. That alert has a reserved id
-      // prefix (server ids never start with "perm_"), fixed wording built from
-      // the trusted device record, and the server's time.
-      allow create: if ownsActiveDevice(request.resource.data.deviceId) &&
-        notificationId.matches('^perm_' + request.resource.data.deviceId + '_[0-9]{1,13}$') &&
-        request.resource.data.keys().hasOnly(['familyId', 'type', 'title', 'body',
-          'deviceId', 'deviceName', 'timestamp', 'read']) &&
-        request.resource.data.type == 'permissionRevoked' &&
-        request.resource.data.familyId == deviceData(request.resource.data.deviceId).familyId &&
-        request.resource.data.deviceName == deviceData(request.resource.data.deviceId).deviceName &&
-        request.resource.data.title == 'Usage Access turned off' &&
-        request.resource.data.body == request.resource.data.deviceName +
-          ' turned off Usage Access. Monitoring data may be incomplete until it is turned back on.' &&
-        request.resource.data.timestamp == request.time &&
-        request.resource.data.read == false;
+      // Alerts are written by Cloud Functions (Blaze plan) or, on the free
+      // plan, by the paired child itself. A child may only raise alerts
+      // about its own device, with the fixed ids, wording and conditions
+      // below (see childAlert), so it can neither invent text for parents
+      // nor repeat an alert: same id = one alert, whoever writes it first.
+      allow create: if childAlert(notificationId, request.resource.data);
 
       allow update: if isParentOf(resource.data.familyId) &&
         onlyChanges(['read']) && request.resource.data.read == true;

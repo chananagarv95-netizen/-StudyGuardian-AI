@@ -1,0 +1,269 @@
+[
+ {
+  "name": "daily, one day",
+  "type": "daily",
+  "days": [
+   {
+    "deviceId": "d",
+    "date": "2026-12-20",
+    "studyScore": 61,
+    "focusScore": 55,
+    "distractionScore": 72,
+    "productivityPercent": 40.5,
+    "totalScreenTime": 150,
+    "educationTime": 90,
+    "entertainmentHours": 0.75,
+    "socialMediaTime": 20,
+    "gameTime": 40,
+    "aiSummary": "Good focus today."
+   }
+  ],
+  "usage": [
+   {
+    "deviceId": "d",
+    "date": "2026-12-20",
+    "totalScreenTime": 150,
+    "apps": [
+     {
+      "packageName": "a.edu",
+      "appName": "Edu",
+      "category": "education",
+      "foregroundTime": 90
+     },
+     {
+      "packageName": "b.game",
+      "appName": "Game",
+      "category": "games",
+      "foregroundTime": 40
+     },
+     {
+      "packageName": "c.chat",
+      "appName": "Chat",
+      "category": "social",
+      "foregroundTime": 20
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "daysWithData": 1,
+   "studyScore": 61,
+   "focusScore": 55,
+   "distractionScore": 72,
+   "productivityPercent": 41,
+   "totalScreenTime": 150,
+   "studyHours": 1.5,
+   "entertainmentHours": 0.8,
+   "educationTime": 90,
+   "socialMediaTime": 20,
+   "gameTime": 40,
+   "topApps": [
+    {
+     "packageName": "a.edu",
+     "appName": "Edu",
+     "category": "education",
+     "minutes": 90
+    },
+    {
+     "packageName": "b.game",
+     "appName": "Game",
+     "category": "games",
+     "minutes": 40
+    },
+    {
+     "packageName": "c.chat",
+     "appName": "Chat",
+     "category": "social",
+     "minutes": 20
+    }
+   ],
+   "summary": "Good focus today."
+  }
+ },
+ {
+  "name": "weekly: rounding, ties, >5 apps, malformed usage",
+  "type": "weekly",
+  "days": [
+   {
+    "date": "2026-12-14",
+    "studyScore": 50,
+    "focusScore": 33,
+    "distractionScore": 10,
+    "productivityPercent": 12.5,
+    "totalScreenTime": 125,
+    "educationTime": 45,
+    "entertainmentHours": 1.25,
+    "socialMediaTime": 5,
+    "gameTime": 7
+   },
+   {
+    "date": "2026-12-15",
+    "studyScore": 51,
+    "focusScore": 34,
+    "distractionScore": 11,
+    "productivityPercent": 13.5,
+    "totalScreenTime": 200,
+    "educationTime": 120,
+    "entertainmentHours": 0.3,
+    "socialMediaTime": 0,
+    "gameTime": 0
+   },
+   {
+    "date": "2026-12-16",
+    "studyScore": "x",
+    "focusScore": null,
+    "distractionScore": 12,
+    "totalScreenTime": 60,
+    "educationTime": 0
+   }
+  ],
+  "usage": [
+   {
+    "date": "2026-12-14",
+    "apps": [
+     {
+      "packageName": "p1",
+      "appName": "One",
+      "category": "education",
+      "foregroundTime": 30
+     },
+     {
+      "packageName": "p2",
+      "appName": "Two",
+      "category": "games",
+      "foregroundTime": 30
+     },
+     {
+      "packageName": "p3",
+      "appName": "Three",
+      "category": "social",
+      "foregroundTime": 10
+     }
+    ]
+   },
+   {
+    "date": "2026-12-15",
+    "apps": [
+     {
+      "packageName": "p4",
+      "appName": "Four",
+      "category": "education",
+      "foregroundTime": 30
+     },
+     {
+      "packageName": "p5",
+      "appName": "Five",
+      "category": "others",
+      "foregroundTime": 5
+     },
+     {
+      "packageName": "p6",
+      "appName": "Six",
+      "category": "others",
+      "foregroundTime": 1
+     },
+     null,
+     {
+      "packageName": "p1",
+      "foregroundTime": "x"
+     }
+    ]
+   },
+   {
+    "date": "2026-12-16",
+    "apps": "broken"
+   }
+  ],
+  "expected": {
+   "daysWithData": 3,
+   "studyScore": 34,
+   "focusScore": 22,
+   "distractionScore": 11,
+   "productivityPercent": 9,
+   "totalScreenTime": 385,
+   "studyHours": 2.8,
+   "entertainmentHours": 1.6,
+   "educationTime": 165,
+   "socialMediaTime": 5,
+   "gameTime": 7,
+   "topApps": [
+    {
+     "packageName": "p1",
+     "appName": "One",
+     "category": "education",
+     "minutes": 30
+    },
+    {
+     "packageName": "p2",
+     "appName": "Two",
+     "category": "games",
+     "minutes": 30
+    },
+    {
+     "packageName": "p4",
+     "appName": "Four",
+     "category": "education",
+     "minutes": 30
+    },
+    {
+     "packageName": "p3",
+     "appName": "Three",
+     "category": "social",
+     "minutes": 10
+    },
+    {
+     "packageName": "p5",
+     "appName": "Five",
+     "category": "others",
+     "minutes": 5
+    }
+   ],
+   "summary": "Across 3 day(s) with data: average study score 34/100, 2.8h of study out of 6.4h screen time."
+  }
+ },
+ {
+  "name": "monthly: whole-hour study time",
+  "type": "monthly",
+  "days": [
+   {
+    "date": "2026-11-01",
+    "studyScore": 80,
+    "focusScore": 80,
+    "distractionScore": 20,
+    "productivityPercent": 90,
+    "totalScreenTime": 240,
+    "educationTime": 120,
+    "entertainmentHours": 2,
+    "socialMediaTime": 30,
+    "gameTime": 0
+   }
+  ],
+  "usage": [],
+  "expected": {
+   "daysWithData": 1,
+   "studyScore": 80,
+   "focusScore": 80,
+   "distractionScore": 20,
+   "productivityPercent": 90,
+   "totalScreenTime": 240,
+   "studyHours": 2,
+   "entertainmentHours": 2,
+   "educationTime": 120,
+   "socialMediaTime": 30,
+   "gameTime": 0,
+   "topApps": [],
+   "summary": "Across 1 day(s) with data: average study score 80/100, 2h of study out of 4h screen time."
+  }
+ },
+ {
+  "name": "no data",
+  "type": "weekly",
+  "days": [],
+  "usage": [
+   {
+    "apps": []
+   }
+  ],
+  "expected": null
+ }
+]

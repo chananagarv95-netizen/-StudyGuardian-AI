@@ -21,6 +21,7 @@ dependencies:
   uuid: ^4.4.0
   connectivity_plus: ^6.0.0
   logger: ^2.4.0
+  path_provider: ^2.1.0
 
 dev_dependencies:
   flutter_test:

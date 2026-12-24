@@ -11,6 +11,7 @@ import 'package:shared/models/device_status_model.dart';
 import 'package:shared/models/daily_usage_model.dart';
 import 'package:shared/models/study_analytics_model.dart';
 import 'package:shared/models/report_model.dart';
+import '../services/local_reports.dart';
 import 'package:shared/models/notification_model.dart';
 import 'package:shared/models/family_model.dart';
 
@@ -206,21 +207,16 @@ final analyticsRangeProvider = FutureProvider.family<List<StudyAnalyticsModel>,
       .getAnalyticsForDateRange(deviceId, range.startDate, range.endDate);
 });
 
-/// Fetches reports for the selected device.
-final reportsProvider =
-    FutureProvider.family<List<ReportModel>, ReportType>((ref, type) async {
-  final deviceId = ref.watch(activeDeviceProvider);
-  if (deviceId == null) return [];
-
-  final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getReportsByType(deviceId, type);
-});
-
-/// Fetches all reports for selected device.
+/// All reports for the selected device: those Cloud Functions saved, plus
+/// (free plan) the ones built on this phone for periods with no saved report.
 final allReportsProvider = FutureProvider<List<ReportModel>>((ref) async {
   final deviceId = ref.watch(activeDeviceProvider);
   if (deviceId == null) return [];
 
   final firestoreService = ref.watch(firestoreServiceProvider);
-  return firestoreService.getReportsByDevice(deviceId);
+  final saved = await firestoreService.getReportsByDevice(deviceId);
+  return [
+    ...saved,
+    ...await buildMissingReports(firestoreService, deviceId, saved),
+  ];
 });

@@ -145,6 +145,62 @@ test('siblings are isolated; devices are never deleted', async () => {
   await assertFails(deleteDoc(doc(c, 'devices', DEV)));
 });
 
+test('free plan: a child raises only real alerts, once, for its own device', async () => {
+  const p = db(P), c = db(C), s = db(S), x = db(X);
+  const alert = (type, title, body, dev = DEV) => ({
+    familyId: FAM, type, deviceId: dev, deviceName: 'Tab', title, body,
+    timestamp: serverTimestamp(), read: false,
+  });
+  const paired = alert('deviceOnline', 'New device paired', 'Tab has joined your family and will start syncing.');
+  const battery = (pct) => alert('batteryLow', 'Battery low', `Tab is at ${pct}% and not charging.`);
+  const distraction = (score) => alert('distractionAlert', 'High distraction today',
+    `Distraction score on Tab reached ${score}/100. Consider checking in.`);
+  const D2 = '2026-12-21';
+
+  // New device: once.
+  await assertSucceeds(setDoc(doc(c, 'notifications', `device_${DEV}`), paired));
+  await assertFails(setDoc(doc(c, 'notifications', `device_${DEV}`), paired));
+
+  // Battery: only while the uploaded status is low and unplugged, with that %.
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_${D2}`), battery(80)));
+  await assertSucceeds(setDoc(doc(c, 'device_status', DEV), {deviceId: DEV, battery: 12, isCharging: true}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_${D2}`), battery(12)));
+  await assertSucceeds(setDoc(doc(c, 'device_status', DEV), {deviceId: DEV, battery: 12, isCharging: false}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_${D2}`), battery(5)));
+  await assertSucceeds(setDoc(doc(c, 'notifications', `battery_${DEV}_${D2}`), battery(12)));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_${D2}`), battery(12))); // once a day
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_today`), battery(12)));
+
+  // Distraction: only for a day whose uploaded score is above 70.
+  await assertFails(setDoc(doc(c, 'notifications', `distraction_${DEV}_${DATE}`), distraction(10)));
+  await assertSucceeds(setDoc(doc(c, 'study_analytics', `${DEV}_${D2}`), {...analytics(DEV, D2), distractionScore: 85}));
+  await assertFails(setDoc(doc(c, 'notifications', `distraction_${DEV}_${D2}`), distraction(99)));
+  await assertSucceeds(setDoc(doc(c, 'notifications', `distraction_${DEV}_${D2}`), distraction(85)));
+
+  // Forgeries: other wording, extra fields, `pushed`, another family, old time.
+  await assertFails(setDoc(doc(c, 'notifications', `device_${DEV}x`), paired));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_2026-12-22`), {...battery(12), title: 'Call me'}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_2026-12-22`), {...battery(12), pushed: true}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_2026-12-22`), {...battery(12), familyId: 'fam-other'}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_2026-12-22`), {...battery(12), timestamp: Timestamp.fromMillis(0)}));
+  await assertFails(setDoc(doc(c, 'notifications', `battery_${DEV}_2026-12-22`), {...battery(12), type: 'dailyReportReady'}));
+
+  // Nobody else can raise them: a sibling (other device), a stranger.
+  await assertFails(setDoc(doc(s, 'notifications', `battery_${DEV}_2026-12-22`), battery(12)));
+  await assertFails(setDoc(doc(s, 'notifications', `device_${DEV}`), paired));
+  await assertFails(setDoc(doc(x, 'notifications', `battery_${DEV}_2026-12-22`), battery(12)));
+  await assertSucceeds(setDoc(doc(s, 'notifications', `device_${SDEV}`), {...paired, deviceId: SDEV}));
+
+  // What the parent app's background check runs.
+  const seen = await assertSucceeds(getDocs(query(collection(p, 'notifications'),
+    where('familyId', '==', FAM), where('timestamp', '>', Timestamp.fromMillis(0)), orderBy('timestamp', 'desc'))));
+  const ids = seen.docs.map((d) => d.id);
+  for (const id of [`device_${DEV}`, `battery_${DEV}_${D2}`, `distraction_${DEV}_${D2}`, `device_${SDEV}`]) {
+    if (!ids.includes(id)) throw new Error(`parent cannot see ${id}`);
+  }
+  await assertFails(getDocs(query(collection(c, 'notifications'), where('familyId', '==', FAM))));
+});
+
 test('parent list is fixed; a second parent cannot administer', async () => {
   const x = db(X), p2 = db(P2);
   // An unrelated account cannot attach a family to this parent.

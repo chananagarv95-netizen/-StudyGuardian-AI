@@ -71,3 +71,16 @@ test("a malformed upload cannot stop other reports; late data refreshes the week
   assert.strictEqual((await db.doc("reports/d1_daily_2026-12-20").get()).data().data.studyScore, 100);
   assert.strictEqual((await db.doc("reports/d1_weekly_2026-12-14").get()).data().data.studyScore, 70);
 });
+
+test("summarize matches the shared vectors the parent app is tested on", () => {
+  const cases = require("../../../packages/shared/test/fixtures/report_vectors.json");
+  for (const c of cases) {
+    assert.deepStrictEqual(fns.summarize(c.type, c.days, c.usage), c.expected, c.name);
+  }
+});
+
+test("alert ids match the child app's", () => {
+  assert.strictEqual(fns.alertIds.devicePaired("d1"), "device_d1");
+  assert.strictEqual(fns.alertIds.batteryLow("d1", "2026-12-22"), "battery_d1_2026-12-22");
+  assert.strictEqual(fns.alertIds.distraction("d1", "2026-12-22"), "distraction_d1_2026-12-22");
+});
